@@ -1,0 +1,23 @@
+# The Hangout
+
+A live room for people from X. Open the link, pick a name, and talk. There is no account.
+
+Posts show up for everyone in the room within about a second. Names are only for this room, and a name is free again when that person leaves or goes quiet. Posts are capped at 280 characters.
+
+## Run it locally
+
+```bash
+npm install
+npm run dev
+```
+
+Open the app at `http://127.0.0.1:3847`.
+
+Locally, the room keeps messages in an in-memory database, so a restart clears the thread. A published copy uses its own Postgres database and keeps the thread across visits.
+
+## Room rules baked in
+
+- Letters, numbers, and underscores, up to 15 characters.
+- One person per name while they are here.
+- You can delete your own posts.
+- The room slows people down if posts come in too fast.

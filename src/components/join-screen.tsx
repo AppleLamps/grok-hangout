@@ -1,0 +1,111 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { XMark } from "@/components/x-mark";
+
+async function errorFrom(response: Response) {
+  try {
+    const data = (await response.json()) as { error?: unknown };
+    if (typeof data.error === "string") return data.error;
+  } catch {
+    /* ignore */
+  }
+  return "The room didn't answer. Try again.";
+}
+
+export function JoinScreen({
+  notice,
+  onJoined,
+}: {
+  notice?: string;
+  onJoined: (username: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [error, setError] = useState(notice ?? "");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("hangout-name");
+    if (!saved) return;
+    const id = window.setTimeout(() => setName(saved), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  async function join(event: FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch("/api/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: name }),
+      });
+      if (!response.ok) {
+        setError(await errorFrom(response));
+        return;
+      }
+      const data = (await response.json()) as { username?: string };
+      const username = data.username ?? name.trim().replace(/^@+/, "");
+      localStorage.setItem("hangout-name", username);
+      onJoined(username);
+    } catch {
+      setError("Can't reach the room. Check the connection and try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-black px-6 py-10 text-[#e7e9ea]">
+      <div className="w-full max-w-[440px]">
+        <XMark className="size-11" />
+        <p className="mt-8 text-[13px] font-bold tracking-[0.16em] text-[#71767b]">LIVE ROOM</p>
+        <h1 className="mt-2 text-[42px] leading-none font-extrabold tracking-[-0.04em]">The Hangout</h1>
+        <p className="mt-4 text-[17px] leading-6 text-[#71767b]">
+          A room for people from X. No account, no follow list. Pick a name and you&apos;re in.
+        </p>
+        <form onSubmit={join} className="mt-8">
+          <label htmlFor="name" className="text-[15px] font-bold">
+            Name
+          </label>
+          <div className="mt-2 flex h-[58px] items-center rounded-md border border-[#333639] bg-black px-3 focus-within:border-[#1d9bf0] focus-within:ring-1 focus-within:ring-[#1d9bf0]">
+            <span className="text-[17px] text-[#71767b]">@</span>
+            <Input
+              id="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="username"
+              maxLength={16}
+              placeholder="yourname"
+              aria-invalid={Boolean(error)}
+              aria-describedby="name-hint"
+              className="h-12 border-0 bg-transparent! px-2 text-[17px] shadow-none ring-0 focus-visible:ring-0 aria-invalid:border-0 aria-invalid:ring-0 md:text-[17px] dark:bg-transparent! dark:aria-invalid:ring-0"
+            />
+          </div>
+          <p id="name-hint" className="mt-2 text-[13px] leading-5 text-[#71767b]">
+            Letters, numbers, and underscores. It isn&apos;t checked against X.
+          </p>
+          {error ? (
+            <p role="alert" className="mt-2 text-[13px] leading-5 text-[#f4212e]">
+              {error}
+            </p>
+          ) : null}
+          <Button
+            type="submit"
+            disabled={pending || name.trim().length === 0}
+            className="mt-5 h-[52px] w-full rounded-full bg-[#e7e9ea] text-[17px] font-bold text-[#0f1419] hover:bg-[#d7dbdc]"
+          >
+            {pending ? "Joining…" : "Join"}
+          </Button>
+        </form>
+      </div>
+    </main>
+  );
+}
