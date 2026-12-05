@@ -1,6 +1,5 @@
 import { connection } from "next/server";
-import { isResponse, json, requireRoom, visitorId } from "@/lib/http";
-import { claimRateSlot } from "@/lib/room";
+import { claimLimit, isResponse, json, requireRoom } from "@/lib/http";
 import { xPostFrom } from "@/lib/text";
 import type { XPreview } from "@/lib/types";
 
@@ -55,7 +54,7 @@ export async function GET(request: Request) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < (hit.preview ? KEEP_MS : KEEP_MISS_MS)) return json({ preview: hit.preview });
 
-  if (!(await claimRateSlot("preview", await visitorId(), 30))) return json({ preview: null }, 429);
+  if (!(await claimLimit("preview", 30, 60))) return json({ preview: null }, 429);
   let preview: XPreview | null = null;
   try {
     preview = await load(post.user, post.id);

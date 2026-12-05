@@ -1,6 +1,6 @@
 import { connection } from "next/server";
-import { isResponse, isSameSiteWrite, json, readJson, requireRoom, visitorId } from "@/lib/http";
-import { claimRateSlot, toggleReaction } from "@/lib/room";
+import { claimLimit, isResponse, isSameSiteWrite, json, readJson, requireRoom } from "@/lib/http";
+import { toggleReaction } from "@/lib/room";
 import { REACTIONS } from "@/lib/types";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -24,7 +24,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (typeof emoji !== "string" || !(REACTIONS as readonly string[]).includes(emoji)) {
     return json({ error: "That reaction isn't available." }, 400);
   }
-  if (!(await claimRateSlot("react", await visitorId(), 60))) {
+  if (!(await claimLimit("react", 60, 120))) {
     return json({ error: "Slow down a little." }, 429);
   }
   const reactions = await toggleReaction(session.sessionId, Number(raw), emoji);

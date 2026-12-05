@@ -9,9 +9,9 @@ import {
   readCaller,
   readJson,
   requireCaller,
-  visitorId,
+  claimLimit,
 } from "@/lib/http";
-import { claimRateSlot, enterRoom, isRevoked, revokeSession, suggestName } from "@/lib/room";
+import { enterRoom, isRevoked, revokeSession, suggestName } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export async function GET() {
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   if (!isSameSiteWrite(request)) {
     return json({ error: "That request came from somewhere else." }, 403);
   }
-  if (!(await claimRateSlot("join", await visitorId(), 8))) {
+  if (!(await claimLimit("join", 8, 20))) {
     return json({ error: "Too many tries. Wait a minute." }, 429);
   }
 

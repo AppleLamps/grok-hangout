@@ -1,6 +1,6 @@
 import { connection } from "next/server";
-import { isResponse, isSameSiteWrite, json, readJson, requireRoom, visitorId } from "@/lib/http";
-import { claimRateSlot, insertMessage, pruneMessages, recentPostCount } from "@/lib/room";
+import { claimLimit, isResponse, isSameSiteWrite, json, readJson, requireRoom } from "@/lib/http";
+import { insertMessage, pruneMessages, recentPostCount } from "@/lib/room";
 import { parseBody } from "@/lib/text";
 
 export async function POST(request: Request) {
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   const parsed = parseBody(text);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
-  if (!(await claimRateSlot("post", await visitorId(), 30))) {
+  if (!(await claimLimit("post", 30, 60))) {
     return json({ error: "Slow down a little." }, 429);
   }
   const pace = await recentPostCount(session.sessionId, session.username);
