@@ -1,9 +1,26 @@
-const COLORS = ["#1d9bf0", "#7856ff", "#f91880", "#ff7a00", "#00ba7c", "#794bc4"];
+// Twelve hues spaced around the wheel, each dark enough for white text.
+const COLORS = [
+  "#1d9bf0", // blue
+  "#5b5bd6", // indigo
+  "#8e4ec6", // violet
+  "#c2298a", // magenta
+  "#f91880", // pink
+  "#d93036", // red
+  "#e5590f", // orange
+  "#b07800", // gold
+  "#4d8c00", // lime
+  "#00965f", // green
+  "#0d8f8f", // teal
+  "#8a5a3c", // brown
+];
 
 function colorFor(name: string) {
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  // FNV-1a spreads short, similar names (bob_1, bob_2) across the palette.
+  // Names are unique ignoring case, so the color is too.
+  let hash = 0x811c9dc5;
+  for (const char of name.toLowerCase()) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   return COLORS[hash % COLORS.length];
 }

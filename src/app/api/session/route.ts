@@ -11,7 +11,7 @@ import {
   requireCaller,
   visitorId,
 } from "@/lib/http";
-import { claimRateSlot, isRevoked, revokeSession } from "@/lib/room";
+import { claimRateSlot, enterRoom, isRevoked, revokeSession, suggestName } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export async function GET() {
@@ -44,7 +44,24 @@ export async function POST(request: Request) {
   if (!username.ok) return json({ error: username.error }, 400);
 
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, await issueSession(username.value), cookieOptions());
+  // Someone joining again from this browser gives up the name they held before.
+  const previous = await readCaller(jar.get(SESSION_COOKIE)?.value);
+  if (previous) await revokeSession(previous.sessionId);
+
+  // Claim the name before handing out a cookie, so a taken name never logs anyone in.
+  const { sessionId, token } = await issueSession(username.value);
+  if ((await enterRoom(sessionId, username.value)) !== "ok") {
+    jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+    return json(
+      {
+        error: "That name is already in the room.",
+        code: "name_taken",
+        suggestion: await suggestName(username.value),
+      },
+      409,
+    );
+  }
+  jar.set(SESSION_COOKIE, token, cookieOptions());
   return json({ username: username.value });
 }
 

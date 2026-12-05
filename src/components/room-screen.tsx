@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { LogOut, MessagesSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,6 +62,64 @@ function RoomNotes() {
   );
 }
 
+const UNDO_MS = 4000;
+
+function snippet(text: string) {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : flat;
+}
+
+function byTime(a: RoomMessage, b: RoomMessage) {
+  return a.createdAt.localeCompare(b.createdAt) || a.id - b.id;
+}
+
+function LeaveDialog({
+  open,
+  onOpenChange,
+  onLeave,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onLeave: () => void;
+}) {
+  return (
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+      <AlertDialog.Portal>
+        <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-[#5b7083]/40 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[min(320px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-black p-6 text-[#e7e9ea] shadow-[0_0_0_1px_#2f3336] transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+          <AlertDialog.Title className="text-[20px] leading-6 font-extrabold tracking-tight">
+            Leave the room?
+          </AlertDialog.Title>
+          <AlertDialog.Description className="mt-2 text-[15px] leading-5 text-[#71767b]">
+            Your name frees up, and someone else can take it.
+          </AlertDialog.Description>
+          <div className="mt-6 flex flex-col gap-3">
+            <Button
+              type="button"
+              onClick={onLeave}
+              className="h-11 rounded-full bg-[#f4212e] text-[15px] font-bold text-white hover:bg-[#dc1e29]"
+            >
+              Leave
+            </Button>
+            <AlertDialog.Close
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-11 rounded-full border border-[#536471] text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818]"
+                />
+              }
+            >
+              Stay
+            </AlertDialog.Close>
+          </div>
+        </AlertDialog.Popup>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
 export function RoomScreen({
   username,
   onSignedOut,
@@ -77,6 +136,8 @@ export function RoomScreen({
   const [ready, setReady] = useState(false);
   const [sending, setSending] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [undo, setUndo] = useState<RoomMessage | null>(null);
   const [unseen, setUnseen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
@@ -84,6 +145,24 @@ export function RoomScreen({
   const previousCount = useRef(0);
   const leaving = useRef(false);
   const hiddenIds = useRef(new Set<number>());
+  const pendingDeletes = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    const deletes = pendingDeletes.current;
+    // A post deleted just before the tab closes still goes.
+    function flush() {
+      for (const [id, timer] of deletes) {
+        window.clearTimeout(timer);
+        void fetch(`/api/messages/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+      }
+      deletes.clear();
+    }
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -241,30 +320,57 @@ export function RoomScreen({
     }
   }
 
-  async function remove(id: number) {
-    const previous = messages;
-    hiddenIds.current.add(id);
-    setMessages((current) => current.filter((message) => message.id !== id));
+  async function commitDelete(id: number) {
+    const timer = pendingDeletes.current.get(id);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    pendingDeletes.current.delete(id);
+    setUndo((shown) => (shown?.id === id ? null : shown));
     try {
       const response = await fetch(`/api/messages/${id}`, { method: "DELETE" });
       if (response.status === 401 || response.status === 409) {
         onSignedOut();
         return;
       }
-      if (!response.ok) {
+      if (!response.ok && response.status !== 404) {
         hiddenIds.current.delete(id);
-        setMessages(previous);
         setPostError(await errorFrom(response));
       }
     } catch {
       hiddenIds.current.delete(id);
-      setMessages(previous);
       setPostError("Couldn't delete that.");
     }
   }
 
+  function remove(message: RoomMessage) {
+    const { id } = message;
+    hiddenIds.current.add(id);
+    setMessages((current) => current.filter((item) => item.id !== id));
+    setUndo(message);
+    pendingDeletes.current.set(
+      id,
+      window.setTimeout(() => void commitDelete(id), UNDO_MS),
+    );
+  }
+
+  function undoDelete() {
+    const message = undo;
+    if (!message) return;
+    const timer = pendingDeletes.current.get(message.id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    pendingDeletes.current.delete(message.id);
+    hiddenIds.current.delete(message.id);
+    setUndo(null);
+    setMessages((current) =>
+      current.some((item) => item.id === message.id) ? current : [...current, message].sort(byTime),
+    );
+  }
+
   async function leave() {
     leaving.current = true;
+    setLeaveOpen(false);
+    setPeopleOpen(false);
+    await Promise.all([...pendingDeletes.current.keys()].map((id) => commitDelete(id)));
     try {
       await fetch("/api/session", { method: "DELETE" });
     } catch {
@@ -300,7 +406,7 @@ export function RoomScreen({
         <Button
           type="button"
           variant="ghost"
-          onClick={() => void leave()}
+          onClick={() => setLeaveOpen(true)}
           className="mt-auto mb-3 h-12 self-center rounded-full px-3 text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818] xl:self-start xl:px-4"
         >
           <LogOut className="size-5 xl:mr-1 xl:hidden" />
@@ -332,14 +438,6 @@ export function RoomScreen({
             >
               <span className="mr-2 inline-block size-2 rounded-full bg-[#1d9bf0]" />
               {online.length} here
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => void leave()}
-              className="h-9 rounded-full px-3 text-[14px] font-bold sm:hidden"
-            >
-              Leave
             </Button>
           </div>
         </header>
@@ -418,7 +516,8 @@ export function RoomScreen({
                             {message.mine && !message.pending ? (
                               <button
                                 type="button"
-                                onClick={() => void remove(message.id)}
+                                onClick={() => remove(message)}
+                                aria-label={`Delete your post: ${snippet(message.body)}`}
                                 className="ml-auto text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
                               >
                                 Delete
@@ -433,7 +532,8 @@ export function RoomScreen({
                           {continued && message.mine && !message.pending ? (
                             <button
                               type="button"
-                              onClick={() => void remove(message.id)}
+                              onClick={() => remove(message)}
+                              aria-label={`Delete your post: ${snippet(message.body)}`}
                               className="shrink-0 self-center text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
                             >
                               Delete
@@ -459,6 +559,21 @@ export function RoomScreen({
             </ol>
             </div>
           )}
+        </div>
+
+        <div role="status" aria-live="polite" className="relative z-30 h-0">
+          {undo ? (
+            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-4 rounded-full bg-[#1d9bf0] py-1.5 pr-1.5 pl-4 text-[15px] whitespace-nowrap text-white shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-in fade-in slide-in-from-bottom-2">
+              <span>Post deleted</span>
+              <button
+                type="button"
+                onClick={undoDelete}
+                className="rounded-full bg-white/15 px-3 py-1 font-bold hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+              >
+                Undo
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <form
@@ -535,11 +650,24 @@ export function RoomScreen({
             <SheetDescription>{online.length} in the room</SheetDescription>
           </SheetHeader>
           <PeopleList people={online} />
-          <div className="px-4 pb-6">
+          <div className="px-4">
             <RoomNotes />
+          </div>
+          <div className="mt-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setLeaveOpen(true)}
+              className="h-11 w-full rounded-full border border-[#536471] text-[15px] font-bold text-[#f4212e] hover:bg-[#f4212e]/10 hover:text-[#f4212e]"
+            >
+              <LogOut className="mr-1 size-4" />
+              Leave the room
+            </Button>
           </div>
         </SheetContent>
       </Sheet>
+
+      <LeaveDialog open={leaveOpen} onOpenChange={setLeaveOpen} onLeave={() => void leave()} />
     </div>
   );
 }

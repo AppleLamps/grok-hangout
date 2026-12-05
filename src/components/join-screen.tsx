@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { XMark } from "@/components/x-mark";
 
-async function errorFrom(response: Response) {
+async function problemFrom(response: Response) {
   try {
-    const data = (await response.json()) as { error?: unknown };
-    if (typeof data.error === "string") return data.error;
+    const data = (await response.json()) as { error?: unknown; suggestion?: unknown };
+    return {
+      error: typeof data.error === "string" ? data.error : "The room didn't answer. Try again.",
+      suggestion: typeof data.suggestion === "string" ? data.suggestion : "",
+    };
   } catch {
-    /* ignore */
+    return { error: "The room didn't answer. Try again.", suggestion: "" };
   }
-  return "The room didn't answer. Try again.";
 }
 
 export function JoinScreen({
@@ -24,7 +26,9 @@ export function JoinScreen({
 }) {
   const [name, setName] = useState("");
   const [error, setError] = useState(notice ?? "");
+  const [suggestion, setSuggestion] = useState("");
   const [pending, setPending] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("hangout-name");
@@ -38,6 +42,7 @@ export function JoinScreen({
     if (pending) return;
     setPending(true);
     setError("");
+    setSuggestion("");
     try {
       const response = await fetch("/api/session", {
         method: "POST",
@@ -45,19 +50,13 @@ export function JoinScreen({
         body: JSON.stringify({ username: name }),
       });
       if (!response.ok) {
-        setError(await errorFrom(response));
+        const problem = await problemFrom(response);
+        setError(problem.error);
+        setSuggestion(problem.suggestion);
+        field.current?.focus();
         return;
       }
       const named = (await response.json()) as { username?: string };
-      const room = await fetch("/api/feed?snapshot=1", { cache: "no-store" });
-      if (room.status === 409) {
-        setError(await errorFrom(room));
-        return;
-      }
-      if (!room.ok) {
-        setError("Couldn't enter the room. Try again.");
-        return;
-      }
       const username = named.username ?? name.trim().replace(/^@+/, "");
       localStorage.setItem("hangout-name", username);
       onJoined(username);
@@ -81,12 +80,23 @@ export function JoinScreen({
           <label htmlFor="name" className="text-[15px] font-bold">
             Name
           </label>
-          <div className="mt-2 flex h-[58px] items-center rounded-md border border-[#333639] bg-black px-3 focus-within:border-[#1d9bf0] focus-within:ring-1 focus-within:ring-[#1d9bf0]">
+          <div
+            className={`mt-2 flex h-[58px] items-center rounded-md border bg-black px-3 focus-within:ring-1 ${
+              error
+                ? "border-[#f4212e] focus-within:border-[#f4212e] focus-within:ring-[#f4212e]"
+                : "border-[#333639] focus-within:border-[#1d9bf0] focus-within:ring-[#1d9bf0]"
+            }`}
+          >
             <span className="text-[17px] text-[#71767b]">@</span>
             <Input
               id="name"
+              ref={field}
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                setError("");
+                setSuggestion("");
+              }}
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -94,7 +104,7 @@ export function JoinScreen({
               maxLength={16}
               placeholder="yourname"
               aria-invalid={Boolean(error)}
-              aria-describedby="name-hint"
+              aria-describedby={error ? "name-hint name-error" : "name-hint"}
               className="h-12 border-0 bg-transparent! px-2 text-[17px] shadow-none ring-0 focus-visible:ring-0 aria-invalid:border-0 aria-invalid:ring-0 md:text-[17px] dark:bg-transparent! dark:aria-invalid:ring-0"
             />
           </div>
@@ -102,8 +112,25 @@ export function JoinScreen({
             Letters, numbers, and underscores. It isn&apos;t checked against X.
           </p>
           {error ? (
-            <p role="alert" className="mt-2 text-[13px] leading-5 text-[#f4212e]">
+            <p id="name-error" role="alert" className="mt-2 text-[13px] leading-5 text-[#f4212e]">
               {error}
+              {suggestion ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName(suggestion);
+                      setError("");
+                      setSuggestion("");
+                      field.current?.focus();
+                    }}
+                    className="font-bold text-[#1d9bf0] underline-offset-2 hover:underline"
+                  >
+                    Try @{suggestion}
+                  </button>
+                </>
+              ) : null}
             </p>
           ) : null}
           <Button

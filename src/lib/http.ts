@@ -32,14 +32,15 @@ function sign(payload: string) {
 }
 
 export async function issueSession(username: string) {
+  const sessionId = randomBytes(16).toString("hex");
   const payload = Buffer.from(
     JSON.stringify({
-      id: randomBytes(16).toString("hex"),
+      id: sessionId,
       u: username,
       t: Date.now(),
     }),
   ).toString("base64url");
-  return `${payload}.${sign(payload)}`;
+  return { sessionId, token: `${payload}.${sign(payload)}` };
 }
 
 export async function readCaller(value: string | undefined): Promise<Caller | null> {
