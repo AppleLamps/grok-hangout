@@ -37,6 +37,12 @@ export function JoinScreen({
     return () => window.clearTimeout(id);
   }, []);
 
+  const badChars = /[^A-Za-z0-9_]/.test(name);
+  const hint = badChars
+    ? "Only letters, numbers, and underscores."
+    : "Letters, numbers, and underscores. It isn't checked against X.";
+  const invalid = Boolean(error) || badChars;
+
   async function join(event: FormEvent) {
     event.preventDefault();
     if (pending) return;
@@ -82,7 +88,7 @@ export function JoinScreen({
           </label>
           <div
             className={`mt-2 flex h-[58px] items-center rounded-md border bg-black px-3 focus-within:ring-1 ${
-              error
+              invalid
                 ? "border-[#f4212e] focus-within:border-[#f4212e] focus-within:ring-[#f4212e]"
                 : "border-[#333639] focus-within:border-[#1d9bf0] focus-within:ring-[#1d9bf0]"
             }`}
@@ -93,7 +99,8 @@ export function JoinScreen({
               ref={field}
               value={name}
               onChange={(event) => {
-                setName(event.target.value);
+                // The @ is already shown in front of the field.
+                setName(event.target.value.trim().replace(/^@+/, "").slice(0, 15));
                 setError("");
                 setSuggestion("");
               }}
@@ -103,13 +110,17 @@ export function JoinScreen({
               autoComplete="username"
               maxLength={16}
               placeholder="yourname"
-              aria-invalid={Boolean(error)}
+              aria-invalid={invalid}
               aria-describedby={error ? "name-hint name-error" : "name-hint"}
               className="h-12 border-0 bg-transparent! px-2 text-[17px] shadow-none ring-0 focus-visible:ring-0 aria-invalid:border-0 aria-invalid:ring-0 md:text-[17px] dark:bg-transparent! dark:aria-invalid:ring-0"
             />
           </div>
-          <p id="name-hint" className="mt-2 text-[13px] leading-5 text-[#71767b]">
-            Letters, numbers, and underscores. It isn&apos;t checked against X.
+          <p
+            id="name-hint"
+            className={`mt-2 flex justify-between gap-3 text-[13px] leading-5 ${badChars ? "text-[#f4212e]" : "text-[#71767b]"}`}
+          >
+            <span>{hint}</span>
+            {name.length > 0 ? <span className="tabular-nums text-[#71767b]">{name.length}/15</span> : null}
           </p>
           {error ? (
             <p id="name-error" role="alert" className="mt-2 text-[13px] leading-5 text-[#f4212e]">
@@ -135,7 +146,7 @@ export function JoinScreen({
           ) : null}
           <Button
             type="submit"
-            disabled={pending || name.trim().length === 0}
+            disabled={pending || name.trim().length === 0 || badChars}
             className="mt-5 h-[52px] w-full rounded-full bg-[#e7e9ea] text-[17px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100"
           >
             {pending ? "Joining…" : "Join"}

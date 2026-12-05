@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
-import { LogOut, MessagesSquare } from "lucide-react";
+import { Check, Link2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -68,6 +68,34 @@ function snippet(text: string) {
   const flat = text.replace(/\s+/g, " ").trim();
   const chars = Array.from(flat);
   return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : flat;
+}
+
+function clockTime(iso: string) {
+  return new Date(iso)
+    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    .replace(/\s?[AP]M$/i, "");
+}
+
+function useCopyLink() {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy() {
+    const url = window.location.origin;
+    try {
+      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+        await navigator.share({ title: "The Hangout", url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* the person closed the share sheet, or the clipboard is blocked */
+    }
+  }
+  return { copied, copy };
 }
 
 function byTime(a: RoomMessage, b: RoomMessage) {
@@ -139,6 +167,10 @@ export function RoomScreen({
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [undo, setUndo] = useState<RoomMessage | null>(null);
   const [unseen, setUnseen] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const [unread, setUnread] = useState(0);
+  const knownIds = useRef<Set<number> | null>(null);
+  const share = useCopyLink();
   const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -253,6 +285,44 @@ export function RoomScreen({
       setUnseen(true);
     }
   }, [messages]);
+
+  // Tell screen readers about new posts from other people, and count them in
+  // the tab title while the tab is in the background.
+  useEffect(() => {
+    if (!ready) return;
+    const known = knownIds.current;
+    knownIds.current = new Set(messages.map((message) => message.id));
+    if (!known) return;
+    const arrived = messages.filter((message) => !message.mine && message.id > 0 && !known.has(message.id));
+    if (arrived.length === 0) return;
+    const latest = arrived[arrived.length - 1];
+    const id = window.setTimeout(() => {
+      setAnnouncement(
+        arrived.length === 1
+          ? `${latest.username}: ${latest.body}`
+          : `${arrived.length} new posts. Latest from ${latest.username}: ${latest.body}`,
+      );
+      if (document.hidden) setUnread((count) => count + arrived.length);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [messages, ready]);
+
+  useEffect(() => {
+    document.title = unread > 0 ? `(${unread}) The Hangout` : "The Hangout";
+  }, [unread]);
+
+  useEffect(() => {
+    function seen() {
+      if (!document.hidden) setUnread(0);
+    }
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("focus", seen);
+    return () => {
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("focus", seen);
+      document.title = "The Hangout";
+    };
+  }, []);
 
   function onScroll() {
     const element = scroller.current;
@@ -396,23 +466,35 @@ export function RoomScreen({
         <div className="flex h-[53px] items-center justify-center xl:justify-start xl:px-3">
           <XMark className="size-7" />
         </div>
-        <div
-          aria-current="page"
-          className="flex w-fit items-center gap-4 self-center rounded-full bg-[#16181c] px-3 py-3 text-xl font-bold xl:self-start"
-        >
-          <MessagesSquare className="size-6" />
-          <span className="hidden xl:inline">Room</span>
-        </div>
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          onClick={() => setLeaveOpen(true)}
-          className="mt-auto mb-3 h-12 self-center rounded-full px-3 text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818] xl:self-start xl:px-4"
+          onClick={() => void share.copy()}
+          title="Copy the room link"
+          className="flex w-fit items-center gap-4 self-center rounded-full px-3 py-3 text-xl transition-colors hover:bg-[#181818] focus-visible:ring-2 focus-visible:ring-[#1d9bf0] focus-visible:outline-none xl:self-start xl:pr-6"
         >
-          <LogOut className="size-5 xl:mr-1 xl:hidden" />
-          <span className="hidden xl:inline">Leave</span>
-          <span className="sr-only xl:hidden">Leave</span>
-        </Button>
+          {share.copied ? <Check className="size-6 text-[#00ba7c]" /> : <Link2 className="size-6" />}
+          <span className="hidden xl:inline">{share.copied ? "Copied" : "Invite people"}</span>
+          <span className="sr-only xl:hidden">{share.copied ? "Link copied" : "Copy the room link"}</span>
+        </button>
+        <div className="mt-auto mb-3 flex flex-col items-center gap-1 xl:items-stretch">
+          <div className="flex items-center gap-3 rounded-full p-1.5 xl:px-3 xl:py-2" title={`You are @${username}`}>
+            <Avatar name={username} />
+            <div className="hidden min-w-0 xl:block">
+              <p className="truncate text-[15px] leading-5 font-bold">@{username}</p>
+              <p className="text-[13px] leading-4 text-[#71767b]">That&apos;s you</p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setLeaveOpen(true)}
+            className="h-11 rounded-full px-3 text-[15px] font-bold text-[#71767b] hover:bg-[#f4212e]/10 hover:text-[#f4212e] xl:justify-start xl:px-4"
+          >
+            <LogOut className="size-5 xl:mr-1" />
+            <span className="hidden xl:inline">Leave</span>
+            <span className="sr-only xl:hidden">Leave</span>
+          </Button>
+        </div>
       </nav>
 
       <main className="relative flex h-dvh min-w-0 flex-col sm:border-x sm:border-[#2f3336]">
@@ -464,6 +546,15 @@ export function RoomScreen({
             </div>
           ) : (
             <div className="flex min-h-full flex-col">
+              {messages.length > 0 ? (
+                <p className="flex items-center gap-2 border-b border-[#2f3336] px-4 py-2.5 text-[13px] text-[#71767b]">
+                  <span className="size-1.5 shrink-0 rounded-full bg-[#1d9bf0]" />
+                  <span>
+                    <span className="font-bold tracking-[0.12em] text-[#1d9bf0]">OPEN THREAD</span>
+                    {" · "}Everyone with the link can read this.
+                  </span>
+                </p>
+              ) : (
               <div className="px-4 pt-5">
                 <div className="overflow-hidden rounded-2xl border border-[#2f3336] bg-[linear-gradient(165deg,rgba(29,155,240,0.28),#16181c_58%)] px-5 py-5">
                   <p className="flex items-center gap-2 text-[13px] font-bold tracking-[0.16em] text-[#1d9bf0]">
@@ -471,16 +562,15 @@ export function RoomScreen({
                     OPEN THREAD
                   </p>
                   <h2 className="mt-3 max-w-[18rem] text-[30px] leading-[1.1] font-extrabold tracking-[-0.04em]">
-                    {messages.length === 0 ? "The room is quiet." : "Talk in the open."}
+                    The room is quiet.
                   </h2>
                   <p className="mt-2 text-[15px] leading-5 text-[#c4c8cb]">
                     {online.length === 1 ? "Just you so far." : `${online.length} people in here.`}{" "}
-                    {messages.length === 0
-                      ? "The first post sets the tone."
-                      : "Everyone with the link can read this."}
+                    The first post sets the tone.
                   </p>
                 </div>
               </div>
+              )}
               {messages.length === 0 ? <div className="flex-1" /> : null}
             <ol className="mt-2 list-none pb-2">
               {messages.map((message, index) => {
@@ -498,14 +588,20 @@ export function RoomScreen({
                   >
                     <div className="flex gap-3">
                       {continued ? (
-                        <span className="w-10 shrink-0" />
+                        <time
+                          dateTime={message.createdAt}
+                          title={new Date(message.createdAt).toLocaleString()}
+                          className="w-10 shrink-0 pt-0.5 text-right text-[11px] leading-4 text-[#71767b] tabular-nums opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                        >
+                          {message.pending ? "" : clockTime(message.createdAt)}
+                        </time>
                       ) : (
                         <Avatar name={message.username} />
                       )}
                       <div className="min-w-0 flex-1">
                         {continued ? null : (
                           <div className="flex items-baseline gap-1">
-                            <span className="truncate text-[15px] font-bold">{message.username}</span>
+                            <span className="truncate text-[15px] font-bold">@{message.username}</span>
                             <time
                               dateTime={message.createdAt}
                               title={new Date(message.createdAt).toLocaleString()}
@@ -581,10 +677,12 @@ export function RoomScreen({
             event.preventDefault();
             void post();
           }}
-          className="mx-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0 rounded-2xl border border-[#2f3336] bg-[#16181c] px-4 pt-3 pb-3 shadow-[0_-20px_60px_rgba(0,0,0,0.45)] focus-within:border-[#1d9bf0]"
+          className="mx-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0 rounded-2xl border border-[#2f3336] bg-[#16181c] px-3 py-2 sm:px-4 sm:pt-3 sm:pb-3 shadow-[0_-20px_60px_rgba(0,0,0,0.45)] focus-within:border-[#1d9bf0]"
         >
-          <div className="flex gap-3">
-            <Avatar name={username} />
+          <div className="flex items-end gap-3 sm:items-start">
+            <span className="hidden sm:contents">
+              <Avatar name={username} />
+            </span>
             <label htmlFor="composer" className="sr-only">
               What&apos;s happening?
             </label>
@@ -599,15 +697,22 @@ export function RoomScreen({
               placeholder="What's happening?"
               rows={1}
               maxLength={2000}
-              className="max-h-40 min-h-[52px] resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[20px] leading-6 shadow-none placeholder:text-[#71767b] focus-visible:ring-0 md:text-[20px] dark:bg-transparent!"
+              className="max-h-40 min-h-10 resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[17px] leading-6 shadow-none placeholder:text-[#71767b] focus-visible:ring-0 sm:min-h-[52px] sm:text-[20px] md:text-[20px] dark:bg-transparent!"
             />
+            <Button
+              type="submit"
+              disabled={!canPost}
+              className="mb-0.5 h-9 min-w-[64px] shrink-0 rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100 sm:hidden"
+            >
+              Post
+            </Button>
           </div>
           {postError ? (
             <p role="alert" className="px-1 pt-1 text-[13px] leading-5 text-[#f4212e]">
               {postError}
             </p>
           ) : null}
-          <div className="mt-1 flex items-center justify-end gap-3">
+          <div className={`mt-1 items-center justify-end gap-3 sm:flex ${draft.length > 0 ? "flex" : "hidden"}`}>
             <p className="mr-auto hidden text-[13px] text-[#71767b] md:block">
               Enter to post · Shift+Enter for a new line
             </p>
@@ -619,12 +724,15 @@ export function RoomScreen({
             <Button
               type="submit"
               disabled={!canPost}
-              className="h-9 min-w-[72px] rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100"
+              className="hidden h-9 min-w-[72px] rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100 sm:inline-flex"
             >
               Post
             </Button>
           </div>
         </form>
+        <p aria-live="polite" className="sr-only">
+          {announcement}
+        </p>
       </main>
 
       <aside className="room-scroll hidden h-dvh overflow-y-auto px-4 lg:block xl:px-6">
@@ -653,7 +761,15 @@ export function RoomScreen({
           <div className="px-4">
             <RoomNotes />
           </div>
-          <div className="mt-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <div className="mt-auto flex flex-col gap-3 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <Button
+              type="button"
+              onClick={() => void share.copy()}
+              className="h-11 w-full rounded-full bg-[#e7e9ea] text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc]"
+            >
+              {share.copied ? <Check className="mr-1 size-4" /> : <Link2 className="mr-1 size-4" />}
+              {share.copied ? "Link copied" : "Invite people"}
+            </Button>
             <Button
               type="button"
               variant="ghost"
