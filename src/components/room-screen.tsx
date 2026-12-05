@@ -23,6 +23,7 @@ import { BotTag } from "@/components/bot-tag";
 import { LeaveDialog } from "@/components/leave-dialog";
 import { MessageText, firstXPostLink, mentions } from "@/components/message-text";
 import { RoomRail } from "@/components/room-rail";
+import { RoomSidebar } from "@/components/room-sidebar";
 import { XPostPreview } from "@/components/x-post-preview";
 import { nameAvatarStyle, nameColor, nameInitial } from "@/lib/name-color";
 import {
@@ -854,7 +855,7 @@ export function RoomScreen({
   );
 
   return (
-    <div className="mx-auto grid h-dvh w-full max-w-[1440px] grid-cols-1 overflow-hidden bg-background 2xl:border-x 2xl:border-border lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem]">
+    <div className="grid h-dvh w-full grid-cols-1 overflow-hidden bg-background lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem] 2xl:grid-cols-[17rem_minmax(0,1fr)_19.5rem]">
       <main className="relative flex h-dvh min-w-0 flex-col bg-background">
         <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background/95 px-4 sm:px-6">
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -1380,6 +1381,13 @@ export function RoomScreen({
           {announcement}
         </p>
       </main>
+
+      <aside className="hidden h-dvh flex-col border-r border-border bg-surface 2xl:order-first 2xl:flex">
+        <div className="flex h-14 shrink-0 items-center border-b border-border px-5">
+          <h2 className="text-[13px] font-semibold text-foreground/90">The room</h2>
+        </div>
+        <RoomSidebar here={here} joined={joined} messages={messages} onMention={mention} />
+      </aside>
 
       <aside className="hidden h-dvh flex-col border-l border-border bg-surface lg:flex">
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-5">

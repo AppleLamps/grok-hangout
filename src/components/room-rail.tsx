@@ -123,8 +123,9 @@ export function RoomRail({
       </div>
 
       <div className="shrink-0 space-y-3 border-t border-border bg-background/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {/* On the widest screens the left column shows this instead. */}
         {joined.total > 0 ? (
-          <div className="flex items-baseline justify-between gap-3 rounded-lg border border-border bg-surface-raised/60 px-3 py-2.5">
+          <div className="flex items-baseline justify-between gap-3 rounded-lg border border-border bg-surface-raised/60 px-3 py-2.5 2xl:hidden">
             <span className="text-[12.5px] leading-tight text-muted-foreground">
               Joined all-time
               {joined.since ? (
