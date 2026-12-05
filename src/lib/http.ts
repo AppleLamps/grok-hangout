@@ -1,5 +1,6 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { sql } from "@/lib/db";
 import { enterRoom } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
@@ -19,23 +20,40 @@ export type Caller = {
   username: string;
 };
 
-const localKey = globalThis as unknown as { hangoutKey?: string };
+const localKey = globalThis as unknown as { hangoutKey?: Promise<string> };
 
-function signingKey() {
+async function signingKey() {
   const dedicated = process.env.SESSION_SECRET?.trim();
   if (dedicated) return dedicated;
-  // Hash the platform database URL into a key. The cookie gets the HMAC only.
-  const database = process.env.DATABASE_URL?.trim();
-  if (database) return createHash("sha256").update("hangout-session").update(database).digest();
-  localKey.hangoutKey ??= randomBytes(32).toString("hex");
+  if (!localKey.hangoutKey) {
+    localKey.hangoutKey = loadSigningKey().catch((error: unknown) => {
+      localKey.hangoutKey = undefined;
+      throw error;
+    });
+  }
   return localKey.hangoutKey;
 }
 
-function sign(payload: string) {
-  return createHmac("sha256", signingKey()).update(payload).digest("base64url");
+async function loadSigningKey() {
+  if (!process.env.DATABASE_URL?.trim()) return randomBytes(32).toString("hex");
+  const created = randomBytes(32).toString("hex");
+  await sql(
+    "insert into app_settings (name, value) values ($1, $2) on conflict (name) do nothing",
+    ["session_key", created],
+  );
+  const rows = await sql<{ value: string }>("select value from app_settings where name = $1", [
+    "session_key",
+  ]);
+  const stored = rows[0]?.value;
+  if (!stored || stored.length < 32) throw new Error("session key missing");
+  return stored;
 }
 
-export function issueSession(username: string) {
+async function sign(payload: string) {
+  return createHmac("sha256", await signingKey()).update(payload).digest("base64url");
+}
+
+export async function issueSession(username: string) {
   const payload = Buffer.from(
     JSON.stringify({
       id: randomBytes(16).toString("hex"),
@@ -43,16 +61,16 @@ export function issueSession(username: string) {
       t: Date.now(),
     }),
   ).toString("base64url");
-  return `${payload}.${sign(payload)}`;
+  return `${payload}.${await sign(payload)}`;
 }
 
-export function readCaller(value: string | undefined): Caller | null {
+export async function readCaller(value: string | undefined): Promise<Caller | null> {
   if (!value) return null;
   const dot = value.lastIndexOf(".");
   if (dot <= 0) return null;
   const payload = value.slice(0, dot);
   const mac = value.slice(dot + 1);
-  const expected = sign(payload);
+  const expected = await sign(payload);
   const left = Buffer.from(mac);
   const right = Buffer.from(expected);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
@@ -105,7 +123,9 @@ export function isSameSiteWrite(request: Request) {
 
 export function clientKey(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for");
-  const ip = forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
+  const hops = forwarded?.split(",").map((part) => part.trim()).filter(Boolean) ?? [];
+  // The nearest proxy appends the address it saw. Earlier hops are whatever the visitor sent.
+  const ip = hops.at(-1) || "local";
   return ip.slice(0, 80);
 }
 
@@ -127,7 +147,7 @@ export function allow(key: string, limit: number, windowMs: number) {
 
 export async function requireCaller(): Promise<Caller | Response> {
   const jar = await cookies();
-  const caller = readCaller(jar.get(SESSION_COOKIE)?.value);
+  const caller = await readCaller(jar.get(SESSION_COOKIE)?.value);
   if (!caller) return json({ error: "Pick a name to join the room." }, 401);
   return caller;
 }
@@ -149,9 +169,37 @@ export function isResponse(value: unknown): value is Response {
 }
 
 export async function readJson(request: Request, max = 2000) {
-  const text = await request.text();
-  if (text.length > max) return { ok: false as const, error: "That was too long." };
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) {
+    return { ok: false as const, error: "That was too long." };
+  }
+  if (!request.body) return { ok: false as const, error: "That didn't look like a message." };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
   try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const room = max + 1 - received;
+      if (room <= 0) {
+        await reader.cancel();
+        return { ok: false as const, error: "That was too long." };
+      }
+      chunks.push(value.subarray(0, room));
+      received += value.byteLength;
+      if (received > max) {
+        await reader.cancel();
+        return { ok: false as const, error: "That was too long." };
+      }
+    }
+  } catch {
+    return { ok: false as const, error: "That didn't look like a message." };
+  }
+
+  try {
+    const text = new TextDecoder().decode(Buffer.concat(chunks));
     return { ok: true as const, value: JSON.parse(text) as unknown };
   } catch {
     return { ok: false as const, error: "That didn't look like a message." };

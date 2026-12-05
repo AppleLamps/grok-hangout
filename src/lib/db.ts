@@ -31,6 +31,10 @@ const schema = [
     created_at timestamptz not null default now()
   )`,
   "create index if not exists messages_token_created_idx on messages (token_hash, created_at desc)",
+  `create table if not exists app_settings (
+    name text primary key,
+    value text not null
+  )`,
 ];
 
 export async function sql<T = Record<string, unknown>>(

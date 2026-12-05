@@ -18,7 +18,7 @@ import { parseUsername } from "@/lib/text";
 export async function GET() {
   await connection();
   const jar = await cookies();
-  const caller = readCaller(jar.get(SESSION_COOKIE)?.value);
+  const caller = await readCaller(jar.get(SESSION_COOKIE)?.value);
   if (!caller) return json({ username: null });
   return json({ username: caller.username });
 }
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   if (!username.ok) return json({ error: username.error }, 400);
 
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, issueSession(username.value), cookieOptions());
+  jar.set(SESSION_COOKIE, await issueSession(username.value), cookieOptions());
   return json({ username: username.value });
 }
 
