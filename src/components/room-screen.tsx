@@ -857,7 +857,9 @@ export function RoomScreen({
       <main className="relative flex h-dvh min-w-0 flex-col bg-background">
         <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background/95 px-4 sm:px-6">
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <h1 className="font-heading text-[20px] leading-none font-extrabold tracking-[-0.025em] whitespace-nowrap">
+            <h1
+              className={`font-heading text-[20px] leading-none font-extrabold tracking-[-0.025em] whitespace-nowrap ${notice ? "max-sm:hidden" : ""}`}
+            >
               The Hangout
             </h1>
             <span aria-hidden="true" className={`h-4 w-px bg-border ${notice ? "max-sm:hidden" : ""}`} />
@@ -876,7 +878,7 @@ export function RoomScreen({
               ) : null}
             </p>
           </div>
-          <div className="flex min-w-0 flex-1 justify-end lg:justify-center">
+          <div className="flex min-w-0 flex-1 justify-start lg:justify-center">
             {notice ? (
               <p
                 key={`${notice.id}-${notice.usernames.length}`}
