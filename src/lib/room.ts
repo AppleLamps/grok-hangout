@@ -1,5 +1,5 @@
 import { sql } from "@/lib/db";
-import type { OnlineUser, Reaction, RoomMessage } from "@/lib/types";
+import type { JoinedName, OnlineUser, Reaction, RoomMessage } from "@/lib/types";
 
 const HISTORY_LIMIT = 80;
 // How long a deleted post's id stays in the feed. The client drops its earlier
@@ -143,13 +143,36 @@ export async function enterRoom(sessionId: string, username: string) {
      returning token_hash`,
     [sessionId, username],
   );
-  if (claimed[0]?.token_hash === sessionId) return "ok" as const;
+  if (claimed[0]?.token_hash === sessionId) {
+    await noteJoin(username);
+    return "ok" as const;
+  }
   // Another request from this same session may have just claimed it.
   const mine = await sql<{ token_hash: string }>(
     "select token_hash from sessions where token_hash = $1",
     [sessionId],
   );
   return mine[0] ? ("ok" as const) : ("taken" as const);
+}
+
+async function noteJoin(username: string) {
+  await sql(
+    `insert into joined_names (name_key, username) values (lower($1), $1)
+     on conflict (name_key) do update
+       set username = excluded.username, last_at = now(), joins = joined_names.joins + 1`,
+    [username],
+  );
+}
+
+async function readJoined() {
+  const rows = await sql<{ username: string; last_at: unknown; total: unknown }>(
+    `select username, last_at, count(*) over ()::int as total
+     from joined_names
+     order by last_at desc
+     limit 20`,
+  );
+  const recent = rows.map((row): JoinedName => ({ username: row.username, at: asIso(row.last_at) }));
+  return { total: asCount(rows[0]?.total), recent };
 }
 
 async function nameInUse(username: string) {
@@ -270,6 +293,7 @@ export async function readFeed(tokenHash: string, after: number, snapshot: boole
 
   return {
     messages,
+    joined: await readJoined(),
     now: asIso(room[0]?.now),
     deleted: (room[0]?.gone ?? "").split(",").filter(Boolean).map(asId),
     online: online.map(

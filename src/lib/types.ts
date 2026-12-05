@@ -28,6 +28,11 @@ export type OnlineUser = {
   you: boolean;
 };
 
+export type JoinedName = {
+  username: string;
+  at: string;
+};
+
 export type FeedPayload = {
   messages: RoomMessage[];
   online: OnlineUser[];
@@ -36,6 +41,8 @@ export type FeedPayload = {
   // The server's clock, and ids of posts deleted in the last few minutes.
   now: string;
   deleted: number[];
+  // How many names have ever walked in, and the latest few.
+  joined: { total: number; recent: JoinedName[] };
 };
 
 export type XPreview = {

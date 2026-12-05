@@ -39,7 +39,7 @@ import {
   useCopyLink,
 } from "@/lib/room-client";
 import { lengthOf } from "@/lib/text";
-import { REACTIONS, type FeedPayload, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
+import { REACTIONS, type FeedPayload, type JoinedName, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
 
 const UNDO_MS = 4000;
 const TYPING_EVERY_MS = 3000;
@@ -89,6 +89,7 @@ export function RoomScreen({
 }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
+  const [joined, setJoined] = useState<{ total: number; recent: JoinedName[] }>({ total: 0, recent: [] });
   const [typing, setTyping] = useState<string[]>([]);
   const [events, setEvents] = useState<RoomEvent[]>([]);
   const [hasEarlier, setHasEarlier] = useState(false);
@@ -221,6 +222,13 @@ export function RoomScreen({
             : data.online,
         );
         setTyping((current) => (current.join() === data.typing.join() ? current : data.typing));
+        setJoined((current) =>
+          current.total === data.joined.total &&
+          current.recent.map((entry) => entry.username + entry.at).join() ===
+            data.joined.recent.map((entry) => entry.username + entry.at).join()
+            ? current
+            : data.joined,
+        );
         // Join and leave lines take the room's time, not this device's.
         clockOffset.current = Date.parse(data.now) - Date.now();
         noteRoster(data.online, data.now);
@@ -718,6 +726,7 @@ export function RoomScreen({
   const rail = (
     <RoomRail
       people={online}
+      joined={joined}
       muted={muted}
       share={share}
       alerts={alerts}
@@ -740,6 +749,11 @@ export function RoomScreen({
             <p className="flex items-center gap-1.5 truncate text-[13px] text-muted-foreground">
               <span className={`size-1.5 shrink-0 rounded-full ${live ? "bg-signal" : "bg-muted-foreground"}`} />
               {live ? "live" : "reconnecting…"}
+              {joined.total > 0 ? (
+                <span className="hidden tabular-nums sm:inline">
+                  · {joined.total} {joined.total === 1 ? "has" : "have"} joined
+                </span>
+              ) : null}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -915,28 +929,22 @@ export function RoomScreen({
                       key={message.id}
                       id={`post-${message.id}`}
                       onClick={(event) => onRowClick(event, message.id)}
-                      className={`group relative -mx-2.5 grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5 rounded-lg px-2.5 text-[15px] leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
+                      className={`group relative -mx-2.5 rounded-lg px-2.5 text-[15px] ${
+                        message.mine ? "flex flex-col items-end" : "grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5"
+                      } leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
                         continued ? "py-0.5" : "mt-3 pt-1.5 pb-1 first:mt-0"
                       } ${
                         forMe ? "bg-signal/[0.08] shadow-[inset_2px_0_0_var(--signal)] hover:bg-signal/[0.11]" : ""
                       } ${flashId === message.id || active ? "bg-white/[0.07]" : ""}`}
                     >
-                      {continued ? (
+                      {message.mine ? null : continued ? (
                         <time
                           dateTime={message.createdAt}
                           title={new Date(message.createdAt).toLocaleString()}
-                          className="pt-[4px] text-right text-[11px] leading-4 text-muted-foreground/80 tabular-nums opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                          className="pt-[9px] text-right text-[11px] leading-4 text-muted-foreground/80 tabular-nums opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
                         >
                           {message.pending ? "…" : clockTime(message.createdAt)}
                         </time>
-                      ) : message.mine ? (
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border text-[13px] font-bold select-none"
-                          style={nameAvatarStyle(message.username)}
-                        >
-                          {nameInitial(message.username)}
-                        </span>
                       ) : (
                         <button
                           type="button"
@@ -951,16 +959,15 @@ export function RoomScreen({
                         </button>
                       )}
 
-                      <div className={`min-w-0 ${message.pending ? "opacity-60" : ""}`}>
+                      <div
+                        className={`flex min-w-0 max-w-[85%] flex-col ${message.mine ? "items-end" : "items-start"} ${
+                          message.pending ? "opacity-60" : ""
+                        }`}
+                      >
                         {!continued ? (
                           <div className="mb-0.5 flex items-baseline gap-2">
                             {message.mine ? (
-                              <span
-                                className="min-w-0 truncate text-[14.5px] leading-5 font-semibold"
-                                style={{ color: nameColor(message.username) }}
-                              >
-                                @{message.username}
-                              </span>
+                              <span className="sr-only">You</span>
                             ) : (
                               <button
                                 type="button"
@@ -1000,11 +1007,22 @@ export function RoomScreen({
                           </button>
                         ) : null}
 
-                        <MessageText text={message.body} me={username} />
+                        <div
+                          title={continued ? new Date(message.createdAt).toLocaleString() : undefined}
+                          className={`w-fit max-w-full rounded-2xl px-3.5 py-2 break-words ${
+                            message.mine
+                              ? `bg-signal/[0.16] text-foreground ${continued ? "" : "rounded-tr-md"}`
+                              : `bg-surface-raised ${continued ? "" : "rounded-tl-md"}`
+                          }`}
+                        >
+                          <MessageText text={message.body} me={username} />
+                        </div>
                         {xLink ? <XPostPreview url={xLink} /> : null}
 
                         {reactions.length > 0 ? (
-                          <div className="mt-1.5 mb-0.5 flex flex-wrap gap-1.5">
+                          <div
+                            className={`mt-1.5 mb-0.5 flex flex-wrap gap-1.5 ${message.mine ? "justify-end" : ""}`}
+                          >
                             {reactions.map((reaction) => (
                               <button
                                 key={reaction.emoji}
@@ -1028,7 +1046,7 @@ export function RoomScreen({
 
                       {message.pending ? null : (
                         <div
-                          className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
+                          className={`absolute -top-3 z-10 ${message.mine ? "left-2" : "right-2"} flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
                             active
                               ? ""
                               : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100"
