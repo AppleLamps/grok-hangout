@@ -1,11 +1,13 @@
 "use client";
 
-import { nameColor } from "@/lib/name-color";
-import { textAction, xIntentUrl, type Share } from "@/lib/room-client";
+import { Bell, BellOff, Check, Link2, LogOut } from "lucide-react";
+import { XMark } from "@/components/x-mark";
+import { nameAvatarStyle, nameColor, nameInitial } from "@/lib/name-color";
+import { xIntentUrl, type Share } from "@/lib/room-client";
 import type { OnlineUser } from "@/lib/types";
 
-const quiet =
-  "ml-auto inline-flex min-h-11 shrink-0 items-center text-[13px] text-muted-foreground underline decoration-transparent underline-offset-4 hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:decoration-current focus-visible:outline-none lg:min-h-8";
+const muteAction =
+  "ml-auto inline-flex h-7 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none";
 
 // Who is here, how to bring more people in, and the way out. The desktop rail
 // and the phone sheet both show this.
@@ -31,98 +33,155 @@ export function RoomRail({
   const here = new Set(people.map((person) => person.username.toLowerCase()));
   const mutedAway = [...muted].filter((name) => !here.has(name)).sort();
   return (
-    <div className="px-5 text-[15px] leading-5">
-      <ul>
-        {people.map((person, index) => {
-          const isMuted = muted.has(person.username.toLowerCase());
-          return (
-            <li
-              key={`${person.username}-${index}`}
-              className="group/person flex min-h-11 items-center gap-2 lg:min-h-8"
-            >
-              {person.you ? (
-                <>
-                  <span className="min-w-0 truncate font-semibold" style={{ color: nameColor(person.username) }}>
-                    @{person.username}
-                  </span>
-                  <span className="text-[13px] text-muted-foreground">you</span>
-                  <button
-                    type="button"
-                    onClick={onLeave}
-                    className={`${quiet} hover:text-destructive focus-visible:text-destructive`}
-                  >
-                    Leave
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onMention(person.username)}
-                    title={`Mention @${person.username}`}
-                    className={`inline-flex min-h-11 min-w-0 items-center font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none lg:min-h-8 ${isMuted ? "opacity-40" : ""}`}
-                    style={{ color: nameColor(person.username) }}
-                  >
-                    <span className="truncate">@{person.username}</span>
-                    <span className="sr-only">, mention in your post</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleMute(person.username)}
-                    aria-label={`${isMuted ? "Unmute" : "Mute"} @${person.username}`}
-                    className={`${quiet} ${isMuted ? "" : "lg:opacity-0 lg:group-hover/person:opacity-100 lg:focus-visible:opacity-100"}`}
-                  >
-                    {isMuted ? "Unmute" : "Mute"}
-                  </button>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {mutedAway.length > 0 ? (
-        <div className="mt-3">
-          <h3 className="text-[13px] text-muted-foreground">Muted, not here</h3>
-          <ul>
-            {mutedAway.map((name) => (
-              <li key={name} className="flex min-h-11 items-center gap-2 lg:min-h-8">
-                <span className="min-w-0 truncate text-muted-foreground">@{name}</span>
-                <button
-                  type="button"
-                  onClick={() => onToggleMute(name)}
-                  aria-label={`Unmute @${name}`}
-                  className={quiet}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="room-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <ul className="space-y-0.5">
+          {people.map((person, index) => {
+            const isMuted = muted.has(person.username.toLowerCase());
+            return (
+              <li
+                key={`${person.username}-${index}`}
+                className="group/person flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-[12px] font-bold select-none ${isMuted ? "opacity-40" : ""}`}
+                  style={nameAvatarStyle(person.username)}
                 >
-                  Unmute
-                </button>
+                  {nameInitial(person.username)}
+                </span>
+                {person.you ? (
+                  <>
+                    <span
+                      className="min-w-0 truncate text-[14px] font-semibold"
+                      style={{ color: nameColor(person.username) }}
+                    >
+                      @{person.username}
+                    </span>
+                    <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      you
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onMention(person.username)}
+                      title={`Mention @${person.username}`}
+                      className={`inline-flex min-h-8 min-w-0 flex-1 items-center text-left text-[14px] font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none ${isMuted ? "opacity-40" : ""}`}
+                      style={{ color: nameColor(person.username) }}
+                    >
+                      <span className="truncate">@{person.username}</span>
+                      <span className="sr-only">, mention in your post</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleMute(person.username)}
+                      aria-label={`${isMuted ? "Unmute" : "Mute"} @${person.username}`}
+                      className={`${muteAction} ${isMuted ? "" : "lg:opacity-0 lg:group-hover/person:opacity-100 lg:focus-visible:opacity-100"}`}
+                    >
+                      {isMuted ? "Unmute" : "Mute"}
+                    </button>
+                  </>
+                )}
               </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      <div className="mt-4 border-t border-border pt-4 text-[13px] text-muted-foreground">
-        <p>One thread, open to anyone with the link. Your name is yours until you leave.</p>
-        <p className="mt-1 flex flex-wrap gap-x-4 text-foreground lg:mt-2">
-          <button type="button" onClick={() => void share.copy()} className={textAction}>
-            {share.copied ? "Link copied" : "Copy invite link"}
+            );
+          })}
+        </ul>
+
+        {mutedAway.length > 0 ? (
+          <div className="mt-5 px-2">
+            <h3 className="mb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
+              Muted · away
+            </h3>
+            <ul className="space-y-0.5">
+              {mutedAway.map((name) => (
+                <li key={name} className="flex min-h-9 items-center gap-2 rounded-lg px-2 py-1">
+                  <span className="min-w-0 truncate text-[13.5px] text-muted-foreground">@{name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleMute(name)}
+                    aria-label={`Unmute @${name}`}
+                    className={muteAction}
+                  >
+                    Unmute
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="shrink-0 space-y-3 border-t border-border bg-background/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <p className="text-[12.5px] leading-[1.45] text-muted-foreground">
+          One thread, open to anyone with the link. Your name is yours until you leave.
+        </p>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => void share.copy()}
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-raised px-2.5 text-[13px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-accent focus-visible:border-foreground focus-visible:outline-none"
+          >
+            {share.copied ? (
+              <>
+                <Check aria-hidden="true" className="size-3.5 text-signal" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Link2 aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                <span>Copy link</span>
+              </>
+            )}
           </button>
           <button
             type="button"
             onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
-            className={textAction}
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-raised px-2.5 text-[13px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-accent focus-visible:border-foreground focus-visible:outline-none"
           >
-            Share on X
+            <XMark className="size-3.5 text-muted-foreground" />
+            <span>Share on X</span>
           </button>
-        </p>
-        <p className="text-foreground">
-          <button type="button" onClick={onToggleAlerts} aria-pressed={alerts} className={`${textAction} gap-2`}>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleAlerts}
+          aria-pressed={alerts}
+          className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface-raised/60 px-3 py-2 text-[13px] font-medium text-foreground/90 transition-colors hover:border-border-strong hover:bg-surface-raised focus-visible:border-foreground focus-visible:outline-none"
+        >
+          <span className="flex items-center gap-2">
+            {alerts ? (
+              <Bell aria-hidden="true" className="size-3.5 text-signal" />
+            ) : (
+              <BellOff aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            )}
+            <span>Mention alerts</span>
+          </span>
+          <span
+            aria-hidden="true"
+            className={`relative inline-flex h-5 w-8 shrink-0 items-center rounded-full transition-colors ${
+              alerts ? "bg-signal" : "bg-border-strong"
+            }`}
+          >
             <span
-              aria-hidden="true"
-              className={`size-1.5 rounded-full ${alerts ? "bg-signal" : "border border-muted-foreground"}`}
+              className={`size-3.5 rounded-full bg-background shadow-sm transition-transform ${
+                alerts ? "translate-x-4" : "translate-x-0.5"
+              }`}
             />
-            {alerts ? "Mention alerts on" : "Alert me on mentions"}
-          </button>
-        </p>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onLeave}
+          className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-transparent text-[13px] font-medium text-muted-foreground transition-colors hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive focus-visible:border-destructive/50 focus-visible:text-destructive focus-visible:outline-none"
+        >
+          <LogOut aria-hidden="true" className="size-3.5" />
+          <span>Leave room</span>
+        </button>
       </div>
     </div>
   );

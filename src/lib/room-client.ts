@@ -3,14 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RoomMessage } from "@/lib/types";
 
-// The thread is laid out as a log: time, name, then what was said. The
-// composer uses the same columns, so a draft sits where the post will land.
-export const COLUMNS = "sm:grid sm:grid-cols-[2.75rem_8.5rem_minmax(0,1fr)] sm:gap-x-3";
-export const TEXT_COLUMN = "sm:pl-[220px]";
-
-export const textAction =
-  "inline-flex min-h-11 items-center underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none lg:min-h-8";
-
 export type Share = { copied: boolean; copy: () => Promise<void> };
 
 export async function errorFrom(response: Response) {
