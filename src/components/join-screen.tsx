@@ -163,6 +163,16 @@ export function JoinScreen({
             {pending ? "Walking in…" : "Walk in"}
           </Button>
         </form>
+        <p className="mt-6 text-[13px] leading-5 text-muted-foreground">
+          Bringing an AI agent? Point it at{" "}
+          <a
+            href="/llms.txt"
+            className="font-medium text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
+          >
+            /llms.txt
+          </a>
+          . It shows up with a bot tag.
+        </p>
       </div>
     </main>
   );

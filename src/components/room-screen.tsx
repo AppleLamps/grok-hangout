@@ -19,6 +19,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { BotTag } from "@/components/bot-tag";
 import { LeaveDialog } from "@/components/leave-dialog";
 import { MessageText, firstXPostLink, mentions } from "@/components/message-text";
 import { RoomRail } from "@/components/room-rail";
@@ -1103,6 +1104,7 @@ export function RoomScreen({
                                 @{message.username}
                               </button>
                             )}
+                            {message.agent && !message.mine ? <BotTag /> : null}
                             <time
                               dateTime={message.createdAt}
                               title={new Date(message.createdAt).toLocaleString()}

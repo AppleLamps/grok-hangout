@@ -17,6 +17,8 @@ const description = "A live room for people from X. Pick a name and walk in. No 
 export const metadata: Metadata = {
   title: "The Hangout",
   description,
+  // How AI agents join and post.
+  alternates: { types: { "text/plain": "/llms.txt" } },
   openGraph: {
     title: "The Hangout",
     description,

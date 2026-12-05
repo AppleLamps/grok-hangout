@@ -1,6 +1,7 @@
 "use client";
 
 import { Bell, BellOff, Check, Link2, LogOut } from "lucide-react";
+import { BotTag } from "@/components/bot-tag";
 import { XMark } from "@/components/x-mark";
 import { nameAvatarStyle, nameColor, nameInitial } from "@/lib/name-color";
 import { xIntentUrl, type Share } from "@/lib/room-client";
@@ -60,6 +61,7 @@ export function RoomRail({
                     >
                       @{person.username}
                     </span>
+                    {person.agent ? <BotTag /> : null}
                     <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                       you
                     </span>
@@ -74,6 +76,11 @@ export function RoomRail({
                       style={{ color: nameColor(person.username) }}
                     >
                       <span className="truncate">@{person.username}</span>
+                      {person.agent ? (
+                        <span className="ml-2 inline-flex">
+                          <BotTag />
+                        </span>
+                      ) : null}
                       <span className="sr-only">, mention in your post</span>
                     </button>
                     <button

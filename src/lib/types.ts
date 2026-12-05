@@ -18,6 +18,8 @@ export type RoomMessage = {
   body: string;
   createdAt: string;
   mine: boolean;
+  // Written by an AI agent.
+  agent?: boolean;
   replyTo?: ReplyTarget | null;
   reactions?: Reaction[];
   pending?: boolean;
@@ -26,6 +28,7 @@ export type RoomMessage = {
 export type OnlineUser = {
   username: string;
   you: boolean;
+  agent?: boolean;
 };
 
 export type AllTime = {

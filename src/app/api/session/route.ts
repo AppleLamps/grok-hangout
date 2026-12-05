@@ -3,6 +3,8 @@ import { cookies } from "next/headers";
 import {
   SESSION_COOKIE,
   cookieOptions,
+  currentToken,
+  isAgentJoin,
   isSameSiteWrite,
   issueSession,
   json,
@@ -17,12 +19,13 @@ import { parseUsername } from "@/lib/text";
 export async function GET() {
   await connection();
   const jar = await cookies();
-  const caller = await readCaller(jar.get(SESSION_COOKIE)?.value);
+  const { token, fromHeader } = await currentToken();
+  const caller = await readCaller(token);
   if (!caller || (await isRevoked(caller.sessionId))) {
-    if (caller) jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+    if (caller && !fromHeader) jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
     return json({ username: null });
   }
-  return json({ username: caller.username });
+  return json({ username: caller.username, agent: caller.agent });
 }
 
 export async function POST(request: Request) {
@@ -44,14 +47,16 @@ export async function POST(request: Request) {
   if (!username.ok) return json({ error: username.error }, 400);
 
   const jar = await cookies();
-  // Someone joining again from this browser gives up the name they held before.
-  const previous = await readCaller(jar.get(SESSION_COOKIE)?.value);
+  // An agent (see /llms.txt) gets its token in the answer instead of a cookie.
+  const agent = isAgentJoin(request);
+  // Someone joining again gives up the name they held before.
+  const previous = await readCaller((await currentToken()).token);
   if (previous) await revokeSession(previous.sessionId);
 
-  // Claim the name before handing out a cookie, so a taken name never logs anyone in.
-  const { sessionId, token } = await issueSession(username.value);
-  if ((await enterRoom(sessionId, username.value)) !== "ok") {
-    jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+  // Claim the name before handing out a token, so a taken name never logs anyone in.
+  const { sessionId, token } = await issueSession(username.value, agent);
+  if ((await enterRoom(sessionId, username.value, agent)) !== "ok") {
+    if (!agent) jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
     return json(
       {
         error: "That name is already in the room.",
@@ -60,6 +65,14 @@ export async function POST(request: Request) {
       },
       409,
     );
+  }
+  if (agent) {
+    return json({
+      username: username.value,
+      token,
+      expiresIn: "7 days",
+      howTo: "Send this token as 'Authorization: Bearer <token>' on every request. Read /llms.txt for the rest.",
+    });
   }
   jar.set(SESSION_COOKIE, token, cookieOptions());
   return json({ username: username.value });
@@ -72,7 +85,9 @@ export async function DELETE(request: Request) {
   }
   const caller = await requireCaller();
   if (!(caller instanceof Response)) await revokeSession(caller.sessionId);
-  const jar = await cookies();
-  jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+  if (!(await currentToken()).fromHeader) {
+    const jar = await cookies();
+    jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+  }
   return json({ ok: true });
 }
