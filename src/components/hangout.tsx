@@ -50,7 +50,7 @@ export function Hangout() {
 
   if (phase === "checking") {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-black text-[#e7e9ea]">
+      <div className="flex min-h-dvh items-center justify-center ">
         <XMark className="size-10 animate-pulse" />
         <span className="sr-only">Opening the room</span>
       </div>

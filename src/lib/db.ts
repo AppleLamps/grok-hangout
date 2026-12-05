@@ -43,6 +43,15 @@ const schema = [
   "create index if not exists rate_events_kind_created_idx on rate_events (kind, created_at desc)",
   "alter table rate_events add column if not exists subject text not null default ''",
   "create index if not exists rate_events_kind_subject_created_idx on rate_events (kind, subject, created_at desc)",
+  "alter table messages add column if not exists reply_to bigint",
+  "alter table sessions add column if not exists typing_at timestamptz",
+  `create table if not exists reactions (
+    message_id bigint not null,
+    token_hash text not null,
+    emoji text not null,
+    created_at timestamptz not null default now(),
+    primary key (message_id, token_hash, emoji)
+  )`,
 ];
 
 export async function sql<T = Record<string, unknown>>(

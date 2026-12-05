@@ -43,3 +43,17 @@ export function parseBody(
   }
   return { ok: true, value: body };
 }
+
+// A link to one post on X, such as https://x.com/name/status/123.
+export function xPostFrom(raw: string): { user: string; id: string } | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (!/^(www\.|mobile\.)?(x|twitter)\.com$/i.test(url.hostname)) return null;
+  const match = /^\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,25})(?:\/|$)/.exec(url.pathname);
+  return match ? { user: match[1], id: match[2] } : null;
+}

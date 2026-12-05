@@ -17,6 +17,11 @@ export async function POST(request: Request) {
     body.value && typeof body.value === "object" && "body" in body.value
       ? (body.value as { body: unknown }).body
       : undefined;
+  const replyField =
+    body.value && typeof body.value === "object" && "replyTo" in body.value
+      ? (body.value as { replyTo: unknown }).replyTo
+      : null;
+  const replyTo = typeof replyField === "number" && Number.isSafeInteger(replyField) && replyField > 0 ? replyField : null;
   const parsed = parseBody(text);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
@@ -28,7 +33,7 @@ export async function POST(request: Request) {
     return json({ error: "Slow down a little." }, 429);
   }
 
-  const message = await insertMessage(session.sessionId, session.username, parsed.value);
+  const message = await insertMessage(session.sessionId, session.username, parsed.value, replyTo);
   await pruneMessages();
   return json({ message }, 201);
 }
