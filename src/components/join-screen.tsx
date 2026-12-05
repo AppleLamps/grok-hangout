@@ -100,7 +100,7 @@ export function JoinScreen({
           <Button
             type="submit"
             disabled={pending || name.trim().length === 0}
-            className="mt-5 h-[52px] w-full rounded-full bg-[#e7e9ea] text-[17px] font-bold text-[#0f1419] hover:bg-[#d7dbdc]"
+            className="mt-5 h-[52px] w-full rounded-full bg-[#e7e9ea] text-[17px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100"
           >
             {pending ? "Joining…" : "Join"}
           </Button>

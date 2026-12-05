@@ -35,7 +35,7 @@ function PeopleList({ people }: { people: OnlineUser[] }) {
   return (
     <ul>
       {people.map((person, index) => (
-        <li key={`${person.username}-${index}`} className="flex items-center gap-3 px-4 py-3">
+        <li key={`${person.username}-${index}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-white/[0.03]">
           <Avatar name={person.username} size={40} />
           <div className="min-w-0">
             <p className="truncate text-[15px] font-bold">@{person.username}</p>
@@ -83,6 +83,7 @@ export function RoomScreen({
   const stick = useRef(true);
   const previousCount = useRef(0);
   const leaving = useRef(false);
+  const hiddenIds = useRef(new Set<number>());
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -109,14 +110,29 @@ export function RoomScreen({
         setReady(true);
         setOnline(data.online);
         setMessages((current) => {
-          const pending = current.filter((message) => message.pending);
-          const stillPending = pending.filter(
+          for (const id of hiddenIds.current) {
+            if (!data.messages.some((message) => message.id === id)) hiddenIds.current.delete(id);
+          }
+          const confirmed = data.messages.filter((message) => !hiddenIds.current.has(message.id));
+          const seen = new Set(confirmed.map((message) => message.id));
+          const newest = confirmed.reduce((max, message) => Math.max(max, message.id), 0);
+          const pending = current.filter(
             (message) =>
-              !data.messages.some(
+              message.pending &&
+              !confirmed.some(
                 (saved) => saved.mine && saved.username === message.username && saved.body === message.body,
               ),
           );
-          const next = [...data.messages, ...stillPending];
+          const justSent = current.filter(
+            (message) =>
+              !message.pending &&
+              message.id > newest &&
+              !seen.has(message.id) &&
+              !hiddenIds.current.has(message.id),
+          );
+          const next = [...confirmed, ...justSent, ...pending].sort(
+            (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id,
+          );
           const same =
             current.length === next.length &&
             current.every(
@@ -225,6 +241,7 @@ export function RoomScreen({
 
   async function remove(id: number) {
     const previous = messages;
+    hiddenIds.current.add(id);
     setMessages((current) => current.filter((message) => message.id !== id));
     try {
       const response = await fetch(`/api/messages/${id}`, { method: "DELETE" });
@@ -233,10 +250,12 @@ export function RoomScreen({
         return;
       }
       if (!response.ok) {
+        hiddenIds.current.delete(id);
         setMessages(previous);
         setPostError(await errorFrom(response));
       }
     } catch {
+      hiddenIds.current.delete(id);
       setMessages(previous);
       setPostError("Couldn't delete that.");
     }
@@ -264,14 +283,14 @@ export function RoomScreen({
   const canPost = !sending && draft.trim().length > 0 && remaining >= 0;
 
   return (
-    <div className="mx-auto flex h-dvh max-w-[1265px] justify-center bg-black text-[#e7e9ea]">
-      <nav className="hidden h-dvh w-[68px] shrink-0 flex-col items-end px-1 py-1 sm:flex xl:w-[260px] xl:items-stretch xl:px-3">
+    <div className="mx-auto grid h-dvh w-full max-w-[1260px] grid-cols-1 bg-black text-[#e7e9ea] sm:grid-cols-[72px_minmax(0,1fr)] lg:grid-cols-[72px_minmax(0,600px)_minmax(260px,1fr)] xl:grid-cols-[240px_600px_350px]">
+      <nav className="hidden h-dvh flex-col px-2 py-1 sm:flex xl:px-3">
         <div className="flex h-[53px] items-center justify-center xl:justify-start xl:px-3">
-          <XMark className="size-8" />
+          <XMark className="size-7" />
         </div>
         <div
           aria-current="page"
-          className="flex w-fit items-center gap-5 rounded-full px-3 py-3 text-xl font-bold"
+          className="flex w-fit items-center gap-4 self-center rounded-full px-3 py-3 text-xl font-bold transition-colors hover:bg-[#181818] xl:self-start"
         >
           <MessagesSquare className="size-6" />
           <span className="hidden xl:inline">Room</span>
@@ -280,20 +299,24 @@ export function RoomScreen({
           type="button"
           variant="ghost"
           onClick={() => void leave()}
-          className="mt-auto mb-3 h-12 rounded-full px-3 text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818] xl:w-fit xl:px-4"
+          className="mt-auto mb-3 h-12 self-center rounded-full px-3 text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818] xl:self-start xl:px-4"
         >
-          <LogOut className="size-5 xl:hidden" />
+          <LogOut className="size-5 xl:mr-1 xl:hidden" />
           <span className="hidden xl:inline">Leave</span>
+          <span className="sr-only xl:hidden">Leave</span>
         </Button>
       </nav>
 
-      <main className="relative flex h-dvh min-w-0 flex-1 flex-col sm:max-w-[600px] sm:border-x sm:border-[#2f3336]">
+      <main className="relative flex h-dvh min-w-0 flex-col sm:border-x sm:border-[#2f3336]">
         <header className="z-20 flex h-[53px] shrink-0 items-center justify-between border-b border-[#2f3336] bg-black/80 px-4 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <XMark className="size-6 sm:hidden" />
             <div>
               <h1 className="text-[17px] leading-5 font-bold">The Hangout</h1>
-              <p className="text-[13px] leading-4 text-[#71767b]">{live ? "Live" : "Reconnecting…"}</p>
+              <p className="flex items-center gap-1.5 text-[13px] leading-4 text-[#71767b]">
+                <span className={`size-1.5 rounded-full ${live ? "bg-[#1d9bf0]" : "bg-[#71767b]"}`} />
+                {live ? "Live" : "Reconnecting"}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-1">
@@ -301,7 +324,7 @@ export function RoomScreen({
               type="button"
               variant="ghost"
               onClick={() => setPeopleOpen(true)}
-              className="h-9 rounded-full px-3 text-[14px] font-bold text-[#e7e9ea] hover:bg-[#181818] xl:hidden"
+              className="h-9 rounded-full px-3 text-[14px] font-bold text-[#e7e9ea] hover:bg-[#181818] lg:hidden"
             >
               <span className="mr-2 inline-block size-2 rounded-full bg-[#1d9bf0]" />
               {online.length} here
@@ -323,11 +346,11 @@ export function RoomScreen({
           </p>
         ) : null}
 
-        <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} onScroll={onScroll} className="room-scroll min-h-0 flex-1 overflow-y-auto">
           {!ready ? (
             <div aria-hidden="true">
               {Array.from({ length: 4 }, (_, index) => (
-                <div key={index} className="flex gap-3 border-b border-[#2f3336] px-4 py-3">
+                <div key={index} className="flex gap-3 px-4 py-3">
                   <div className="size-10 animate-pulse rounded-full bg-[#16181c]" />
                   <div className="flex-1 space-y-2 pt-1">
                     <div className="h-3 w-28 animate-pulse rounded-full bg-[#16181c]" />
@@ -338,63 +361,88 @@ export function RoomScreen({
               ))}
             </div>
           ) : messages.length === 0 ? (
-            <div className="px-8 py-16 text-center">
+            <div className="flex h-full flex-col items-center justify-center px-8 text-center">
               <h2 className="text-[22px] font-extrabold tracking-tight">The room is quiet</h2>
-              <p className="mt-2 text-[15px] leading-5 text-[#71767b]">
+              <p className="mt-2 max-w-[280px] text-[15px] leading-5 text-[#71767b]">
                 Say something. The first post sets the tone.
               </p>
             </div>
           ) : (
-            <ol>
-              {messages.map((message) => (
-                <li
-                  key={message.id}
-                  className="group border-b border-[#2f3336] px-4 py-3 transition-colors hover:bg-white/[0.03]"
-                >
-                  <div className="flex gap-3">
-                    <Avatar name={message.username} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-1">
-                        <span className="truncate text-[15px] font-bold">@{message.username}</span>
-                        <time
-                          dateTime={message.createdAt}
-                          title={new Date(message.createdAt).toLocaleString()}
-                          className="shrink-0 text-[15px] text-[#71767b]"
-                        >
-                          · {message.pending ? "sending" : formatAge(message.createdAt, now)}
-                        </time>
-                        {message.mine && !message.pending ? (
-                          <button
-                            type="button"
-                            onClick={() => void remove(message.id)}
-                            className="ml-auto text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
-                          >
-                            Delete
-                          </button>
-                        ) : null}
-                      </div>
-                      <div className={message.pending ? "opacity-60" : undefined}>
-                        <MessageText text={message.body} />
+            <ol className="flex min-h-full list-none flex-col justify-end">
+              {messages.map((message, index) => {
+                const previous = messages[index - 1];
+                const gap = previous ? Date.parse(message.createdAt) - Date.parse(previous.createdAt) : Number.POSITIVE_INFINITY;
+                const continued =
+                  previous !== undefined &&
+                  previous.username === message.username &&
+                  gap >= 0 &&
+                  gap < 3 * 60 * 1000;
+                return (
+                  <li
+                    key={message.id}
+                    className={`group px-4 transition-colors hover:bg-white/[0.03] ${continued ? "pb-2" : "py-3"} ${index > 0 && !continued ? "border-t border-[#2f3336]" : ""}`}
+                  >
+                    <div className="flex gap-3">
+                      {continued ? (
+                        <span className="w-10 shrink-0" />
+                      ) : (
+                        <Avatar name={message.username} />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        {continued ? null : (
+                          <div className="flex items-baseline gap-1">
+                            <span className="truncate text-[15px] font-bold">{message.username}</span>
+                            <time
+                              dateTime={message.createdAt}
+                              title={new Date(message.createdAt).toLocaleString()}
+                              className="shrink-0 text-[15px] text-[#71767b]"
+                            >
+                              · {message.pending ? "sending" : formatAge(message.createdAt, now)}
+                            </time>
+                            {message.mine && !message.pending ? (
+                              <button
+                                type="button"
+                                onClick={() => void remove(message.id)}
+                                className="ml-auto text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                              >
+                                Delete
+                              </button>
+                            ) : null}
+                          </div>
+                        )}
+                        <div className={`flex gap-3 ${message.pending ? "opacity-60" : ""}`}>
+                          <div className="min-w-0 flex-1">
+                            <MessageText text={message.body} />
+                          </div>
+                          {continued && message.mine && !message.pending ? (
+                            <button
+                              type="button"
+                              onClick={() => void remove(message.id)}
+                              className="shrink-0 self-center text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                            >
+                              Delete
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  </li>
+                );
+              })}
+              {unseen ? (
+                <li className="sticky bottom-3 z-10 flex list-none justify-center">
+                  <Button
+                    type="button"
+                    onClick={jumpToLatest}
+                    className="h-8 rounded-full bg-[#1d9bf0] px-4 text-[14px] font-bold text-white shadow-lg hover:bg-[#1a8cd8]"
+                  >
+                    New posts
+                  </Button>
                 </li>
-              ))}
+              ) : null}
             </ol>
           )}
         </div>
-
-        {unseen ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-[108px] flex justify-center">
-            <Button
-              type="button"
-              onClick={jumpToLatest}
-              className="pointer-events-auto h-8 rounded-full bg-[#1d9bf0] px-4 text-[14px] font-bold text-white hover:bg-[#1a8cd8]"
-            >
-              New posts
-            </Button>
-          </div>
-        ) : null}
 
         <form
           onSubmit={(event) => {
@@ -411,7 +459,10 @@ export function RoomScreen({
             <Textarea
               id="composer"
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                const chars = Array.from(event.target.value);
+                setDraft(chars.length > 300 ? chars.slice(0, 300).join("") : event.target.value);
+              }}
               onKeyDown={onDraftKeyDown}
               placeholder="What's happening?"
               rows={1}
@@ -419,8 +470,13 @@ export function RoomScreen({
               className="max-h-40 min-h-[52px] resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[20px] leading-6 shadow-none placeholder:text-[#71767b] focus-visible:ring-0 md:text-[20px] dark:bg-transparent!"
             />
           </div>
-          <div className="mt-1 flex items-center justify-end gap-3 border-t border-[#2f3336] pt-3">
-            <p className="mr-auto hidden text-[13px] text-[#71767b] sm:block">
+          {postError ? (
+            <p role="alert" className="px-1 pt-1 text-[13px] leading-5 text-[#f4212e]">
+              {postError}
+            </p>
+          ) : null}
+          <div className="mt-1 flex items-center justify-end gap-3">
+            <p className="mr-auto hidden text-[13px] text-[#71767b] md:block">
               Enter to post · Shift+Enter for a new line
             </p>
             {draft.length > 0 ? (
@@ -428,15 +484,10 @@ export function RoomScreen({
                 {remaining}
               </span>
             ) : null}
-            {postError ? (
-              <p role="alert" className="max-w-[180px] truncate text-[13px] text-[#f4212e]">
-                {postError}
-              </p>
-            ) : null}
             <Button
               type="submit"
               disabled={!canPost}
-              className="h-9 rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc]"
+              className="h-9 min-w-[72px] rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100"
             >
               Post
             </Button>
@@ -444,7 +495,7 @@ export function RoomScreen({
         </form>
       </main>
 
-      <aside className="hidden h-dvh w-[350px] shrink-0 overflow-y-auto px-6 xl:block">
+      <aside className="room-scroll hidden h-dvh overflow-y-auto px-4 lg:block xl:px-6">
         <section className="mt-3 rounded-2xl bg-[#16181c]">
           <h2 className="px-4 py-3 text-[20px] font-extrabold tracking-tight">Here now</h2>
           <PeopleList people={online} />
@@ -457,7 +508,7 @@ export function RoomScreen({
           side="right"
           className="w-full border-[#2f3336] bg-[#000000]! text-[#e7e9ea] opacity-100! sm:max-w-sm"
         >
-          <SheetHeader>
+          <SheetHeader className="pr-10">
             <SheetTitle className="text-[20px] font-extrabold">Here now</SheetTitle>
             <SheetDescription>{online.length} in the room</SheetDescription>
           </SheetHeader>
