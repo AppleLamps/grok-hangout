@@ -176,6 +176,15 @@ async function readJoined(): Promise<AllTime> {
   return { total, since: total > 0 && rows[0]?.since ? asIso(rows[0].since) : null };
 }
 
+// How many people are in the room right now. Only the number: the join screen
+// shows it to visitors who haven't picked a name yet.
+export async function countHere() {
+  const rows = await sql<{ here: unknown }>(
+    `select count(*)::int as here from sessions where last_seen > now() - interval '35 seconds'`,
+  );
+  return asCount(rows[0]?.here);
+}
+
 async function nameInUse(username: string) {
   const rows = await sql<{ username: string }>(
     `select username from sessions

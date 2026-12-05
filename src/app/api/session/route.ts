@@ -13,7 +13,7 @@ import {
   requireCaller,
   claimLimit,
 } from "@/lib/http";
-import { enterRoom, isRevoked, revokeSession, suggestName } from "@/lib/room";
+import { countHere, enterRoom, isRevoked, revokeSession, suggestName } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export async function GET() {
@@ -23,7 +23,8 @@ export async function GET() {
   const caller = await readCaller(token);
   if (!caller || (await isRevoked(caller.sessionId))) {
     if (caller && !fromHeader) jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
-    return json({ username: null });
+    // Only a count, so the join screen can say whether anyone is around.
+    return json({ username: null, here: await countHere() });
   }
   return json({ username: caller.username, agent: caller.agent });
 }

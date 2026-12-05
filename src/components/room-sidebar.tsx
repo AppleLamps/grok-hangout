@@ -13,15 +13,19 @@ export function RoomSidebar({
   here,
   joined,
   messages,
+  username,
   onMention,
 }: {
   here: number;
   joined: AllTime;
+  // The posts this person can see: muted names are already left out.
   messages: RoomMessage[];
+  username: string;
   onMention: (username: string) => void;
 }) {
   const posts = messages.filter((message) => !message.pending);
   const talkers = mostActive(posts);
+  const me = username.toLowerCase();
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -42,14 +46,9 @@ export function RoomSidebar({
           ) : (
             <>
               <ul className="space-y-0.5">
-                {talkers.map((person) => (
-                  <li key={person.key}>
-                    <button
-                      type="button"
-                      onClick={() => onMention(person.username)}
-                      title={`Mention @${person.username}`}
-                      className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-white/[0.04] focus-visible:bg-white/[0.06] focus-visible:outline-none"
-                    >
+                {talkers.map((person) => {
+                  const inner = (
+                    <>
                       <span
                         aria-hidden="true"
                         className="flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold select-none"
@@ -64,13 +63,34 @@ export function RoomSidebar({
                         @{person.username}
                       </span>
                       {person.agent ? <BotTag /> : null}
+                      {person.key === me ? (
+                        <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          you
+                        </span>
+                      ) : null}
                       <span className="ml-auto shrink-0 text-[12px] text-muted-foreground tabular-nums">
                         {person.count}
                         <span className="sr-only"> posts</span>
                       </span>
-                    </button>
-                  </li>
-                ))}
+                    </>
+                  );
+                  return (
+                    <li key={person.key}>
+                      {person.key === me ? (
+                        <div className="flex min-h-9 w-full items-center gap-2.5 px-1.5 py-1">{inner}</div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onMention(person.username)}
+                          title={`Mention @${person.username}`}
+                          className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-white/[0.04] focus-visible:bg-white/[0.06] focus-visible:outline-none"
+                        >
+                          {inner}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
               <p className="mt-1.5 px-1 text-[11.5px] text-muted-foreground/75">
                 Across the last {posts.length === 1 ? "post" : `${posts.length} posts`}
@@ -86,11 +106,13 @@ export function RoomSidebar({
             <li>Your name is yours until you leave.</li>
             <li>Hover a post to react, reply, or mute someone.</li>
             <li>
-              Type <span className="font-medium text-foreground/85">@name</span> to get someone&apos;s attention.
+              Type <Key>@</Key> and a few letters to pick someone to mention.
             </li>
             <li>
-              <span className="font-medium text-foreground/85">Enter</span> posts.{" "}
-              <span className="font-medium text-foreground/85">Shift+Enter</span> starts a new line.
+              Press <Key>/</Key> anywhere to jump to the message box.
+            </li>
+            <li>
+              <Key>Enter</Key> posts. <Key>Shift+Enter</Key> starts a new line.
             </li>
           </ul>
         </section>
@@ -111,6 +133,14 @@ export function RoomSidebar({
         </a>
       </div>
     </div>
+  );
+}
+
+function Key({ children }: { children: string }) {
+  return (
+    <kbd className="rounded border border-border-strong bg-surface-raised px-1 py-px font-sans text-[11.5px] font-medium text-foreground/85">
+      {children}
+    </kbd>
   );
 }
 
