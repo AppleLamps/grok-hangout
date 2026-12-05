@@ -854,7 +854,7 @@ export function RoomScreen({
   );
 
   return (
-    <div className="grid h-dvh w-full grid-cols-1 overflow-hidden bg-background lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem]">
+    <div className="mx-auto grid h-dvh w-full max-w-[1440px] grid-cols-1 overflow-hidden bg-background 2xl:border-x 2xl:border-border lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem]">
       <main className="relative flex h-dvh min-w-0 flex-col bg-background">
         <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background/95 px-4 sm:px-6">
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -945,10 +945,10 @@ export function RoomScreen({
           </p>
         ) : null}
 
-        <div ref={scroller} onScroll={onScroll} className="room-scroll min-h-0 flex-1 overflow-y-auto px-4 sm:px-8">
+        <div ref={scroller} onScroll={onScroll} className="room-scroll min-h-0 flex-1 overflow-y-auto px-4 sm:px-6">
           <div
             ref={content}
-            className="mx-auto flex min-h-full w-full max-w-[820px] flex-col justify-end pt-6 pb-4"
+            className="flex min-h-full w-full flex-col justify-end pt-6 pb-4"
           >
             {!ready ? (
               <div aria-hidden="true" className="space-y-5 py-4">
@@ -1085,7 +1085,7 @@ export function RoomScreen({
                       )}
 
                       <div
-                        className={`flex min-w-0 max-w-[85%] flex-col ${message.mine ? "items-end" : "items-start"} ${
+                        className={`flex min-w-0 max-w-[min(640px,85%)] flex-col ${message.mine ? "items-end" : "items-start"} ${
                           message.pending ? "opacity-60" : ""
                         }`}
                       >
@@ -1172,7 +1172,7 @@ export function RoomScreen({
 
                       {message.pending ? null : (
                         <div
-                          className={`absolute -top-3 z-10 ${message.mine ? "left-2" : "right-2"} flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
+                          className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
                             active
                               ? ""
                               : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100"
@@ -1258,8 +1258,8 @@ export function RoomScreen({
           ) : null}
         </div>
 
-        <div className="shrink-0 bg-background px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8 sm:pb-5">
-          <div className="relative mx-auto w-full max-w-[820px]">
+        <div className="shrink-0 bg-background px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+          <div className="relative w-full">
             {typingNow ? (
               <p className="pointer-events-none absolute right-1 bottom-full left-1 truncate pb-1.5 text-[12px] leading-4 text-muted-foreground">
                 {typingNow}
