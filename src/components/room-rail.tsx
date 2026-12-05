@@ -4,7 +4,7 @@ import { Bell, BellOff, Check, Link2, LogOut } from "lucide-react";
 import { XMark } from "@/components/x-mark";
 import { nameAvatarStyle, nameColor, nameInitial } from "@/lib/name-color";
 import { xIntentUrl, type Share } from "@/lib/room-client";
-import type { OnlineUser } from "@/lib/types";
+import type { AllTime, OnlineUser } from "@/lib/types";
 
 const muteAction =
   "ml-auto inline-flex h-7 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none";
@@ -13,6 +13,7 @@ const muteAction =
 // and the phone sheet both show this.
 export function RoomRail({
   people,
+  joined,
   muted,
   share,
   alerts,
@@ -22,6 +23,7 @@ export function RoomRail({
   onLeave,
 }: {
   people: OnlineUser[];
+  joined: AllTime;
   muted: Set<string>;
   share: Share;
   alerts: boolean;
@@ -114,6 +116,20 @@ export function RoomRail({
       </div>
 
       <div className="shrink-0 space-y-3 border-t border-border bg-background/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {joined.total > 0 ? (
+          <div className="flex items-baseline justify-between gap-3 rounded-lg border border-border bg-surface-raised/60 px-3 py-2.5">
+            <span className="text-[12.5px] leading-tight text-muted-foreground">
+              Joined all-time
+              {joined.since ? (
+                <span className="block text-[11.5px] text-muted-foreground/75">since {sinceDate(joined.since)}</span>
+              ) : null}
+            </span>
+            <span className="font-heading text-[22px] leading-none font-extrabold tabular-nums">
+              {joined.total.toLocaleString()}
+            </span>
+          </div>
+        ) : null}
+
         <p className="text-[12.5px] leading-[1.45] text-muted-foreground">
           One thread, open to anyone with the link. Your name is yours until you leave.
         </p>
@@ -185,4 +201,11 @@ export function RoomRail({
       </div>
     </div>
   );
+}
+
+
+function sinceDate(iso: string) {
+  const date = new Date(iso);
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString([], { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }) });
 }

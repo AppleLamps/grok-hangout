@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -39,7 +40,7 @@ import {
   useCopyLink,
 } from "@/lib/room-client";
 import { lengthOf } from "@/lib/text";
-import { REACTIONS, type FeedPayload, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
+import { REACTIONS, type FeedPayload, type AllTime, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
 
 const UNDO_MS = 4000;
 const TYPING_EVERY_MS = 3000;
@@ -47,15 +48,27 @@ const REJOIN_MS = 2 * 60 * 1000;
 // Shorter than the time the server keeps announcing a deletion.
 const STALE_MS = 5 * 60 * 1000;
 
-// Someone walking in or leaving, as this browser saw it happen.
+// Someone walking in or leaving, as this browser saw it happen. The header
+// shows these one at a time; a backlog folds into one notice for many names.
 type RoomEvent = {
   id: string;
   kind: "join" | "leave";
-  username: string;
+  usernames: string[];
   at: string;
 };
 
-type Row = { kind: "post"; message: RoomMessage } | { kind: "event"; event: RoomEvent };
+// How many names a notice spells out before "and N others".
+const NAMED_IN_EVENT = 3;
+// How long each notice stays in the header, and how many may wait in line
+// before the rest of the same kind are folded into one.
+const NOTICE_MS = 1800;
+const NOTICE_BACKLOG = 3;
+// Posts kept in memory while reading at the bottom.
+const KEEP_POSTS = 200;
+
+function sameMessages(left: RoomMessage[], right: RoomMessage[]) {
+  return left.length === right.length && left.every((message, index) => signature(message) === signature(right[index]));
+}
 
 function signature(message: RoomMessage) {
   const reactions = (message.reactions ?? [])
@@ -89,8 +102,10 @@ export function RoomScreen({
 }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
+  const [here, setHere] = useState(0);
+  const [joined, setJoined] = useState<AllTime>({ total: 0, since: null });
   const [typing, setTyping] = useState<string[]>([]);
-  const [events, setEvents] = useState<RoomEvent[]>([]);
+  const [notice, setNotice] = useState<RoomEvent | null>(null);
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [draft, setDraft] = useState(readDraft);
@@ -117,11 +132,16 @@ export function RoomScreen({
   const content = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
-  const previousCount = useRef(0);
+  const previousNewest = useRef("");
   const leaving = useRef(false);
   const hiddenIds = useRef(new Set<number>());
   const pendingDeletes = useRef(new Map<number, number>());
   const roster = useRef<Map<string, string> | null>(null);
+  const recentlyLeft = useRef(new Map<string, number>());
+  const noticeQueue = useRef<RoomEvent[]>([]);
+  const noticeTimer = useRef(0);
+  const lastChange = useRef(Date.now());
+  const lastTouch = useRef(Date.now());
   const oldestId = useRef<number | null>(null);
   const clockOffset = useRef(0);
   const lastBeat = useRef<number | null>(null);
@@ -152,16 +172,48 @@ export function RoomScreen({
       window.removeEventListener("pagehide", flush);
       window.clearTimeout(mutedTimer.current);
       window.clearTimeout(flashTimer.current);
+      window.clearTimeout(noticeTimer.current);
       flush();
     };
   }, []);
+
+  const showNextNotice = useCallback(function showNext() {
+    const queue = noticeQueue.current;
+    const head = queue.shift();
+    if (!head) {
+      noticeTimer.current = 0;
+      setNotice(null);
+      return;
+    }
+    let shown = head;
+    if (queue.length >= NOTICE_BACKLOG) {
+      const same = queue.filter((event) => event.kind === head.kind);
+      noticeQueue.current = queue.filter((event) => event.kind !== head.kind);
+      const names = new Map(
+        [head, ...same].flatMap((event) => event.usernames).map((name) => [name.toLowerCase(), name]),
+      );
+      shown = { ...head, usernames: [...names.values()] };
+    }
+    setNotice(shown);
+    noticeTimer.current = window.setTimeout(showNext, NOTICE_MS);
+  }, []);
+
+  const queueNotices = useCallback(
+    (fresh: RoomEvent[]) => {
+      const wanted = fresh.filter((event) => !mutedNow.current.has(event.usernames[0]?.toLowerCase() ?? ""));
+      if (wanted.length === 0) return;
+      noticeQueue.current.push(...wanted);
+      if (!noticeTimer.current) showNextNotice();
+    },
+    [showNextNotice],
+  );
 
   useEffect(() => {
     let stopped = false;
     let timer = 0;
 
-    // Compare who is here now with who was here a moment ago, and write the
-    // difference into the log.
+    // Compare who is here now with who was here a moment ago, and pass the
+    // difference to the header, one name at a time.
     function noteRoster(people: OnlineUser[], at: string) {
       const next = new Map(
         people.filter((person) => !person.you).map((person) => [person.username.toLowerCase(), person.username]),
@@ -169,41 +221,122 @@ export function RoomScreen({
       const before = roster.current;
       roster.current = next;
       if (!before) return;
+      const now = Date.parse(at);
+      const left = recentlyLeft.current;
+      for (const [key, when] of left) if (now - when > REJOIN_MS) left.delete(key);
       const fresh: RoomEvent[] = [];
-      const back = new Set<string>();
       for (const [key, name] of next) {
-        if (!before.has(key)) {
-          back.add(key);
-          fresh.push({ id: `${at}-join-${key}`, kind: "join", username: name, at });
-        }
+        // A background tab can drop out for a moment and come back. Say
+        // nothing about its return.
+        if (before.has(key) || left.has(key)) continue;
+        fresh.push({ id: `${at}-join-${key}`, kind: "join", usernames: [name], at });
       }
       for (const [key, name] of before) {
-        if (!next.has(key)) fresh.push({ id: `${at}-leave-${key}`, kind: "leave", username: name, at });
+        if (next.has(key)) continue;
+        left.set(key, now);
+        fresh.push({ id: `${at}-leave-${key}`, kind: "leave", usernames: [name], at });
       }
-      if (fresh.length === 0) return;
-      setEvents((current) => {
-        // A background tab can drop out for a moment and come back. Take the
-        // "left" line away instead of logging a leave and a join each time.
-        const recent = Date.parse(at) - REJOIN_MS;
-        const returned = new Set(
-          current
-            .filter(
-              (event) =>
-                event.kind === "leave" && back.has(event.username.toLowerCase()) && Date.parse(event.at) > recent,
-            )
-            .map((event) => event.username.toLowerCase()),
+      queueNotices(fresh);
+    }
+
+    // Everything this screen holds came from the room up to this point.
+    let cursor: { after: number; since: string; roster: string } | null = null;
+
+    function applySnapshot(data: FeedPayload) {
+      const gone = new Set(data.deleted);
+      const windowStart = data.messages[0]?.id;
+      const beat = Date.now();
+      // Deletions are only announced for a few minutes. After a longer gap,
+      // earlier pages may hold posts that are gone, so let them go.
+      const stale = lastBeat.current !== null && beat - lastBeat.current > STALE_MS;
+      if (windowStart !== undefined && (stale || oldestId.current === null || oldestId.current >= windowStart)) {
+        setHasEarlier(data.hasEarlier);
+      }
+      setMessages((current) => {
+        for (const id of hiddenIds.current) {
+          if (!data.messages.some((message) => message.id === id)) hiddenIds.current.delete(id);
+        }
+        const confirmed = data.messages.filter((message) => !hiddenIds.current.has(message.id));
+        const seen = new Set(confirmed.map((message) => message.id));
+        const newest = confirmed.reduce((max, message) => Math.max(max, message.id), 0);
+        // Posts older than what the server sends now: earlier pages this
+        // person loaded.
+        const earlier =
+          windowStart === undefined || stale
+            ? []
+            : current.filter(
+                (message) =>
+                  !message.pending &&
+                  message.id > 0 &&
+                  message.id < windowStart &&
+                  !gone.has(message.id) &&
+                  !hiddenIds.current.has(message.id),
+              );
+        const pending = current.filter(
+          (message) =>
+            message.pending &&
+            !confirmed.some(
+              (saved) => saved.mine && saved.username === message.username && saved.body === message.body,
+            ),
         );
-        return [
-          ...current.filter((event) => !(event.kind === "leave" && returned.has(event.username.toLowerCase()))),
-          ...fresh.filter((event) => !(event.kind === "join" && returned.has(event.username.toLowerCase()))),
-        ].slice(-60);
+        const justSent = current.filter(
+          (message) =>
+            !message.pending && message.id > newest && !seen.has(message.id) && !hiddenIds.current.has(message.id),
+        );
+        const next = [...earlier, ...confirmed, ...justSent, ...pending].sort(byTime);
+        return sameMessages(current, next) ? current : next;
+      });
+    }
+
+    function applyChanges(data: FeedPayload) {
+      const gone = new Set(data.deleted);
+      for (const id of gone) hiddenIds.current.delete(id);
+      const moved = new Map(data.reacted.map((entry) => [entry.id, entry.reactions]));
+      setMessages((current) => {
+        const incoming = new Map(
+          data.messages.filter((message) => !hiddenIds.current.has(message.id)).map((message) => [message.id, message]),
+        );
+        const kept = current
+          .filter((message) => !gone.has(message.id))
+          // A post this person just sent comes back from the server; drop
+          // the stand-in shown while it was on its way.
+          .filter(
+            (message) =>
+              !message.pending ||
+              ![...incoming.values()].some(
+                (saved) => saved.mine && saved.username === message.username && saved.body === message.body,
+              ),
+          )
+          .map((message) => {
+            const fresh = incoming.get(message.id);
+            if (fresh) {
+              incoming.delete(message.id);
+              return fresh;
+            }
+            const reactions = moved.get(message.id);
+            return reactions ? { ...message, reactions } : message;
+          });
+        let next = [...kept, ...incoming.values()].sort(byTime);
+        // Someone reading at the bottom doesn't need posts from long ago in
+        // memory; they come back with "Load earlier posts".
+        if (stick.current && next.length > KEEP_POSTS) {
+          next = next.slice(-KEEP_POSTS);
+          setHasEarlier(true);
+        }
+        return sameMessages(current, next) ? current : next;
       });
     }
 
     async function tick() {
       if (stopped || leaving.current) return;
+      let changed = false;
       try {
-        const response = await fetch("/api/feed?snapshot=1", { cache: "no-store" });
+        const beat = Date.now();
+        if (cursor && lastBeat.current !== null && beat - lastBeat.current > STALE_MS) cursor = null;
+        const query = cursor
+          ? `after=${cursor.after}&since=${encodeURIComponent(cursor.since)}&roster=${cursor.roster}`
+          : "snapshot=1";
+        const response = await fetch(`/api/feed?${query}`, { cache: "no-store" });
         if (stopped) return;
         if (response.status === 401 || response.status === 409) {
           const data = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -215,68 +348,34 @@ export function RoomScreen({
         setLive(true);
         setFeedError("");
         setReady(true);
-        setOnline((current) =>
-          current.map((person) => person.username).join() === data.online.map((person) => person.username).join()
-            ? current
-            : data.online,
-        );
-        setTyping((current) => (current.join() === data.typing.join() ? current : data.typing));
-        // Join and leave lines take the room's time, not this device's.
-        clockOffset.current = Date.parse(data.now) - Date.now();
-        noteRoster(data.online, data.now);
-        // Deletions are only announced for a few minutes. After a longer gap,
-        // earlier pages may hold posts that are gone, so let them go.
-        const beat = Date.now();
-        const stale = lastBeat.current !== null && beat - lastBeat.current > STALE_MS;
-        lastBeat.current = beat;
-        const gone = new Set(data.deleted);
-        const windowStart = data.messages[0]?.id;
-        if (
-          windowStart !== undefined &&
-          (stale || oldestId.current === null || oldestId.current >= windowStart)
-        ) {
-          setHasEarlier(data.hasEarlier);
+        if (data.online) {
+          const people = data.online;
+          setOnline((current) =>
+            current.map((person) => person.username).join() === people.map((person) => person.username).join()
+              ? current
+              : people,
+          );
+          noteRoster(people, data.now);
         }
-        setMessages((current) => {
-          for (const id of hiddenIds.current) {
-            if (!data.messages.some((message) => message.id === id)) hiddenIds.current.delete(id);
-          }
-          const confirmed = data.messages.filter((message) => !hiddenIds.current.has(message.id));
-          const seen = new Set(confirmed.map((message) => message.id));
-          const newest = confirmed.reduce((max, message) => Math.max(max, message.id), 0);
-          // Posts older than what the server sends now: ones that scrolled out
-          // of its window, and earlier pages this person loaded.
-          const earlier =
-            windowStart === undefined || stale
-              ? []
-              : current.filter(
-                  (message) =>
-                    !message.pending &&
-                    message.id > 0 &&
-                    message.id < windowStart &&
-                    !gone.has(message.id) &&
-                    !hiddenIds.current.has(message.id),
-                );
-          const pending = current.filter(
-            (message) =>
-              message.pending &&
-              !confirmed.some(
-                (saved) => saved.mine && saved.username === message.username && saved.body === message.body,
-              ),
-          );
-          const justSent = current.filter(
-            (message) =>
-              !message.pending &&
-              message.id > newest &&
-              !seen.has(message.id) &&
-              !hiddenIds.current.has(message.id),
-          );
-          const next = [...earlier, ...confirmed, ...justSent, ...pending].sort(byTime);
-          const same =
-            current.length === next.length &&
-            current.every((message, index) => signature(message) === signature(next[index]));
-          return same ? current : next;
-        });
+        setHere(data.here);
+        setTyping((current) => (current.join() === data.typing.join() ? current : data.typing));
+        setJoined((current) =>
+          current.total === data.joined.total && current.since === data.joined.since ? current : data.joined,
+        );
+        // Posts sent from here take the room's time, not this device's.
+        clockOffset.current = Date.parse(data.now) - Date.now();
+        if (data.snapshot) applySnapshot(data);
+        else applyChanges(data);
+        lastBeat.current = beat;
+        changed =
+          data.snapshot ||
+          Boolean(data.online) ||
+          data.typing.length > 0 ||
+          data.reacted.length > 0 ||
+          data.deleted.length > 0 ||
+          data.messages.some((message) => message.id > (cursor?.after ?? 0));
+        const newest = data.messages.reduce((max, message) => Math.max(max, message.id), cursor?.after ?? 0);
+        cursor = { after: newest, since: data.now, roster: data.roster };
       } catch {
         if (!stopped) {
           setLive(false);
@@ -285,37 +384,61 @@ export function RoomScreen({
         }
       } finally {
         if (!stopped) {
-          const delay = document.hidden ? 8000 : 1000;
-          timer = window.setTimeout(tick, delay);
+          if (changed) lastChange.current = Date.now();
+          timer = window.setTimeout(tick, pollDelay());
         }
       }
     }
+
+    // Check every second while something is happening, less often once the
+    // room and this person have both been quiet for a while, and rarely in a
+    // background tab (still well inside the 35 seconds that keep a name here).
+    function pollDelay() {
+      if (document.hidden) return 15_000;
+      const quiet = Date.now() - Math.max(lastChange.current, lastTouch.current);
+      return quiet > 60_000 ? 3000 : 1000;
+    }
+
+    // Coming back to the tab, or doing something, checks at once.
+    function wake() {
+      lastTouch.current = Date.now();
+      if (document.hidden || stopped) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tick, 0);
+    }
+    function touch() {
+      const quiet = Date.now() - Math.max(lastChange.current, lastTouch.current) > 60_000;
+      lastTouch.current = Date.now();
+      if (quiet) wake();
+    }
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("pointerdown", touch);
+    window.addEventListener("keydown", touch);
+    window.addEventListener("scroll", touch, true);
 
     void tick();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("keydown", touch);
+      window.removeEventListener("scroll", touch, true);
     };
-  }, [onSignedOut]);
+  }, [onSignedOut, queueNotices]);
 
   const visible = messages.filter((message) => message.mine || !muted.has(message.username.toLowerCase()));
-  const rows: Row[] = [
-    ...visible.map((message): Row => ({ kind: "post", message })),
-    ...events
-      .filter((event) => !muted.has(event.username.toLowerCase()))
-      .map((event): Row => ({ kind: "event", event })),
-  ].sort((a, b) => {
-    const left = a.kind === "post" ? a.message.createdAt : a.event.at;
-    const right = b.kind === "post" ? b.message.createdAt : b.event.at;
-    return left.localeCompare(right);
-  });
 
   useLayoutEffect(() => {
     const element = scroller.current;
     oldestId.current = messages.find((message) => message.id > 0)?.id ?? null;
-    const count = messages.length + events.length;
-    const grew = count > previousCount.current;
-    previousCount.current = count;
+    // The newest post changed. Counting posts would miss this once the room
+    // is busy: what is held stays at a fixed size.
+    const newest = String(messages[messages.length - 1]?.id ?? "");
+    const grew = newest !== previousNewest.current;
+    previousNewest.current = newest;
     if (!element) return;
     if (keepFromBottom.current !== null) {
       // Earlier posts were added above: hold the reader's place.
@@ -327,7 +450,7 @@ export function RoomScreen({
       element.scrollTop = element.scrollHeight;
       setUnseen(0);
     }
-  }, [messages, events]);
+  }, [messages]);
 
   // A link preview or a reaction can make the log taller after it rendered.
   useEffect(() => {
@@ -718,6 +841,7 @@ export function RoomScreen({
   const rail = (
     <RoomRail
       people={online}
+      joined={joined}
       muted={muted}
       share={share}
       alerts={alerts}
@@ -731,18 +855,57 @@ export function RoomScreen({
   return (
     <div className="grid h-dvh w-full grid-cols-1 overflow-hidden bg-background lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem]">
       <main className="relative flex h-dvh min-w-0 flex-col bg-background">
-        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="font-heading text-[20px] leading-none font-extrabold tracking-[-0.025em]">
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background/95 px-4 sm:px-6">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <h1 className="font-heading text-[20px] leading-none font-extrabold tracking-[-0.025em] whitespace-nowrap">
               The Hangout
             </h1>
-            <span aria-hidden="true" className="h-4 w-px bg-border" />
-            <p className="flex items-center gap-1.5 truncate text-[13px] text-muted-foreground">
+            <span aria-hidden="true" className={`h-4 w-px bg-border ${notice ? "max-sm:hidden" : ""}`} />
+            <p
+              className={`flex items-center gap-1.5 truncate text-[13px] text-muted-foreground ${notice ? "max-sm:hidden" : ""}`}
+            >
               <span className={`size-1.5 shrink-0 rounded-full ${live ? "bg-signal" : "bg-muted-foreground"}`} />
               {live ? "live" : "reconnecting…"}
+              {joined.total > 0 ? (
+                <span className="hidden tabular-nums sm:inline">
+                  <span aria-hidden="true" className="mr-1">
+                    ·
+                  </span>
+                  {joined.total.toLocaleString()} all-time
+                </span>
+              ) : null}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 justify-end lg:justify-center">
+            {notice ? (
+              <p
+                key={`${notice.id}-${notice.usernames.length}`}
+                title={
+                  notice.usernames.length > NAMED_IN_EVENT
+                    ? notice.usernames.map((name) => `@${name}`).join(", ")
+                    : undefined
+                }
+                className="flex min-w-0 animate-in items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 sm:gap-2 sm:px-3 text-[12.5px] leading-5 text-muted-foreground duration-300 fade-in slide-in-from-bottom-1"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 shrink-0 rounded-full ${notice.kind === "join" ? "bg-signal" : "bg-muted-foreground/60"}`}
+                />
+                <span className="min-w-0 truncate">
+                  <EventNames names={notice.usernames} />{" "}
+                  {notice.kind === "join" ? (
+                    <>
+                      <span className="sm:hidden">joined</span>
+                      <span className="max-sm:hidden">walked in</span>
+                    </>
+                  ) : (
+                    "left"
+                  )}
+                </span>
+              </p>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => void share.copy()}
@@ -767,7 +930,7 @@ export function RoomScreen({
               className="-mr-1 h-9 shrink-0 gap-1.5 rounded-lg border border-border bg-surface px-3 text-[13px] font-semibold hover:border-border-strong hover:bg-surface-raised lg:hidden"
             >
               <Users aria-hidden="true" className="size-3.5 text-muted-foreground" />
-              <span className="tabular-nums">{online.length}</span>
+              <span className="tabular-nums">{here}</span>
               <span className="sr-only">people here</span>
             </Button>
           </div>
@@ -800,14 +963,14 @@ export function RoomScreen({
                   </div>
                 ))}
               </div>
-            ) : rows.length === 0 ? (
+            ) : visible.length === 0 ? (
               <div className="mb-2 rounded-2xl border border-border bg-surface/70 p-6 sm:p-7">
                 <h2 className="font-heading text-[22px] leading-tight font-extrabold tracking-[-0.02em] text-foreground">
                   Welcome to The Hangout
                 </h2>
                 <p className="mt-2 max-w-[520px] text-[15px] leading-6 text-muted-foreground">
-                  {online.length > 1 ? (
-                    <>{online.length} people are here and nobody has posted yet. Break the ice below.</>
+                  {here > 1 ? (
+                    <>{here} people are here and nobody has posted yet. Break the ice below.</>
                   ) : (
                     <>
                       You walked in as{" "}
@@ -818,7 +981,7 @@ export function RoomScreen({
                     </>
                   )}
                 </p>
-                {online.length <= 1 ? (
+                {here <= 1 ? (
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -865,35 +1028,8 @@ export function RoomScreen({
                     </li>
                   )
                 ) : null}
-                {rows.map((row, index) => {
-                  const previous = rows[index - 1];
-                  if (row.kind === "event") {
-                    const { event } = row;
-                    return (
-                      <li
-                        key={event.id}
-                        className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 py-1.5 text-[13px] leading-5 text-muted-foreground"
-                      >
-                        <span aria-hidden="true" className="flex justify-center">
-                          <span className="size-1.5 rounded-full bg-border-strong" />
-                        </span>
-                        <p className="min-w-0">
-                          <span className="font-medium" style={{ color: nameColor(event.username) }}>
-                            @{event.username}
-                          </span>{" "}
-                          {event.kind === "join" ? "walked in" : "left"}
-                          <time
-                            dateTime={event.at}
-                            className="ml-2 text-[12px] text-muted-foreground/75 tabular-nums"
-                          >
-                            {clockTime(event.at)}
-                          </time>
-                        </p>
-                      </li>
-                    );
-                  }
-                  const { message } = row;
-                  const before = previous?.kind === "post" ? previous.message : undefined;
+                {visible.map((message, index) => {
+                  const before = visible[index - 1];
                   const gap = before
                     ? Date.parse(message.createdAt) - Date.parse(before.createdAt)
                     : Number.POSITIVE_INFINITY;
@@ -915,28 +1051,22 @@ export function RoomScreen({
                       key={message.id}
                       id={`post-${message.id}`}
                       onClick={(event) => onRowClick(event, message.id)}
-                      className={`group relative -mx-2.5 grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5 rounded-lg px-2.5 text-[15px] leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
+                      className={`group relative -mx-2.5 rounded-lg px-2.5 text-[15px] ${
+                        message.mine ? "flex flex-col items-end" : "grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5"
+                      } leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
                         continued ? "py-0.5" : "mt-3 pt-1.5 pb-1 first:mt-0"
                       } ${
                         forMe ? "bg-signal/[0.08] shadow-[inset_2px_0_0_var(--signal)] hover:bg-signal/[0.11]" : ""
                       } ${flashId === message.id || active ? "bg-white/[0.07]" : ""}`}
                     >
-                      {continued ? (
+                      {message.mine ? null : continued ? (
                         <time
                           dateTime={message.createdAt}
                           title={new Date(message.createdAt).toLocaleString()}
-                          className="pt-[4px] text-right text-[11px] leading-4 text-muted-foreground/80 tabular-nums opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                          className="pt-[9px] text-right text-[11px] leading-4 text-muted-foreground/80 tabular-nums opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
                         >
                           {message.pending ? "…" : clockTime(message.createdAt)}
                         </time>
-                      ) : message.mine ? (
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border text-[13px] font-bold select-none"
-                          style={nameAvatarStyle(message.username)}
-                        >
-                          {nameInitial(message.username)}
-                        </span>
                       ) : (
                         <button
                           type="button"
@@ -951,16 +1081,15 @@ export function RoomScreen({
                         </button>
                       )}
 
-                      <div className={`min-w-0 ${message.pending ? "opacity-60" : ""}`}>
+                      <div
+                        className={`flex min-w-0 max-w-[85%] flex-col ${message.mine ? "items-end" : "items-start"} ${
+                          message.pending ? "opacity-60" : ""
+                        }`}
+                      >
                         {!continued ? (
                           <div className="mb-0.5 flex items-baseline gap-2">
                             {message.mine ? (
-                              <span
-                                className="min-w-0 truncate text-[14.5px] leading-5 font-semibold"
-                                style={{ color: nameColor(message.username) }}
-                              >
-                                @{message.username}
-                              </span>
+                              <span className="sr-only">You</span>
                             ) : (
                               <button
                                 type="button"
@@ -1000,11 +1129,22 @@ export function RoomScreen({
                           </button>
                         ) : null}
 
-                        <MessageText text={message.body} me={username} />
+                        <div
+                          title={continued ? new Date(message.createdAt).toLocaleString() : undefined}
+                          className={`w-fit max-w-full rounded-2xl px-3.5 py-2 break-words ${
+                            message.mine
+                              ? `bg-signal/[0.16] text-foreground ${continued ? "" : "rounded-tr-md"}`
+                              : `bg-surface-raised ${continued ? "" : "rounded-tl-md"}`
+                          }`}
+                        >
+                          <MessageText text={message.body} me={username} />
+                        </div>
                         {xLink ? <XPostPreview url={xLink} /> : null}
 
                         {reactions.length > 0 ? (
-                          <div className="mt-1.5 mb-0.5 flex flex-wrap gap-1.5">
+                          <div
+                            className={`mt-1.5 mb-0.5 flex flex-wrap gap-1.5 ${message.mine ? "justify-end" : ""}`}
+                          >
                             {reactions.map((reaction) => (
                               <button
                                 key={reaction.emoji}
@@ -1028,7 +1168,7 @@ export function RoomScreen({
 
                       {message.pending ? null : (
                         <div
-                          className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
+                          className={`absolute -top-3 z-10 ${message.mine ? "left-2" : "right-2"} flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
                             active
                               ? ""
                               : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100"
@@ -1241,7 +1381,7 @@ export function RoomScreen({
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-5">
           <h2 className="text-[13px] font-semibold text-foreground/90">Here now</h2>
           <span className="rounded-full border border-border bg-surface-raised px-2 py-0.5 text-[12px] font-medium text-muted-foreground tabular-nums">
-            {online.length}
+            {here}
           </span>
         </div>
         {rail}
@@ -1254,7 +1394,10 @@ export function RoomScreen({
         >
           <SheetHeader className="border-b border-border px-5 py-4 pr-12">
             <SheetTitle className="font-heading text-[20px] font-extrabold tracking-[-0.02em]">Here now</SheetTitle>
-            <SheetDescription>{online.length} in the room</SheetDescription>
+            <SheetDescription>
+              {here} in the room
+              {joined.total > 0 ? ` · ${joined.total.toLocaleString()} all-time` : ""}
+            </SheetDescription>
           </SheetHeader>
           {rail}
         </SheetContent>
@@ -1262,5 +1405,28 @@ export function RoomScreen({
 
       <LeaveDialog open={leaveOpen} onOpenChange={setLeaveOpen} onLeave={() => void leave()} />
     </div>
+  );
+}
+
+// "@a", "@a and @b", "@a, @b and @c", or "@a, @b, @c and 12 others".
+function EventNames({ names }: { names: string[] }) {
+  const shown = names.length > NAMED_IN_EVENT + 1 ? names.slice(0, NAMED_IN_EVENT) : names;
+  const others = names.length - shown.length;
+  return (
+    <>
+      {shown.map((name, index) => {
+        const last = index === shown.length - 1;
+        const joiner = last ? "" : !others && index === shown.length - 2 ? " and " : ", ";
+        return (
+          <span key={name}>
+            <span className="font-medium" style={{ color: nameColor(name) }}>
+              @{name}
+            </span>
+            {joiner}
+          </span>
+        );
+      })}
+      {others > 0 ? <span className="font-medium text-foreground/80"> and {others} others</span> : null}
+    </>
   );
 }

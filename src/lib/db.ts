@@ -63,6 +63,17 @@ const schema = [
     deleted_at timestamptz not null default now()
   )`,
   "create index if not exists deleted_messages_deleted_at_idx on deleted_messages (deleted_at desc)",
+  `create table if not exists joined_names (
+    name_key text primary key,
+    username text not null,
+    first_at timestamptz not null default now(),
+    last_at timestamptz not null default now(),
+    joins int not null default 1
+  )`,
+  "create index if not exists joined_names_last_at_idx on joined_names (last_at desc)",
+  "alter table messages add column if not exists reacted_at timestamptz",
+  "create index if not exists messages_reacted_at_idx on messages (reacted_at) where reacted_at is not null",
+  "create index if not exists messages_created_at_idx on messages (created_at desc)",
 ];
 
 export async function sql<T = Record<string, unknown>>(

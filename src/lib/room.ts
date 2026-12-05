@@ -1,5 +1,6 @@
 import { sql } from "@/lib/db";
-import type { OnlineUser, Reaction, RoomMessage } from "@/lib/types";
+import { createHash } from "node:crypto";
+import type { AllTime, FeedPayload, OnlineUser, Reaction, RoomMessage } from "@/lib/types";
 
 const HISTORY_LIMIT = 80;
 // How long a deleted post's id stays in the feed. The client drops its earlier
@@ -143,13 +144,33 @@ export async function enterRoom(sessionId: string, username: string) {
      returning token_hash`,
     [sessionId, username],
   );
-  if (claimed[0]?.token_hash === sessionId) return "ok" as const;
+  if (claimed[0]?.token_hash === sessionId) {
+    await noteJoin(username);
+    return "ok" as const;
+  }
   // Another request from this same session may have just claimed it.
   const mine = await sql<{ token_hash: string }>(
     "select token_hash from sessions where token_hash = $1",
     [sessionId],
   );
   return mine[0] ? ("ok" as const) : ("taken" as const);
+}
+
+async function noteJoin(username: string) {
+  await sql(
+    `insert into joined_names (name_key, username) values (lower($1), $1)
+     on conflict (name_key) do update
+       set username = excluded.username, last_at = now(), joins = joined_names.joins + 1`,
+    [username],
+  );
+}
+
+async function readJoined(): Promise<AllTime> {
+  const rows = await sql<{ total: unknown; since: unknown }>(
+    "select count(*)::int as total, min(first_at) as since from joined_names",
+  );
+  const total = asCount(rows[0]?.total);
+  return { total, since: total > 0 && rows[0]?.since ? asIso(rows[0].since) : null };
 }
 
 async function nameInUse(username: string) {
@@ -192,6 +213,26 @@ async function reactionsBetween(tokenHash: string, firstId: number, lastId: numb
   return byMessage;
 }
 
+async function reactionsFor(tokenHash: string, ids: number[]) {
+  const byMessage = new Map<number, Reaction[]>();
+  if (ids.length === 0) return byMessage;
+  const rows = await sql<{ message_id: unknown; emoji: string; n: unknown; mine: unknown }>(
+    `select message_id, emoji, count(*)::int as n, bool_or(token_hash = $1) as mine
+     from reactions
+     where message_id = any($2::bigint[])
+     group by message_id, emoji
+     order by min(created_at) asc`,
+    [tokenHash, ids],
+  );
+  for (const row of rows) {
+    const id = asId(row.message_id);
+    const list = byMessage.get(id) ?? [];
+    list.push({ emoji: row.emoji, count: asCount(row.n), mine: asBool(row.mine) });
+    byMessage.set(id, list);
+  }
+  return byMessage;
+}
+
 async function withReactions(tokenHash: string, messages: RoomMessage[]) {
   if (messages.length === 0) return messages;
   const reactions = await reactionsBetween(tokenHash, messages[0].id, messages[messages.length - 1].id);
@@ -223,8 +264,16 @@ export async function readEarlier(tokenHash: string, before: number) {
   };
 }
 
-export async function readFeed(tokenHash: string, after: number, snapshot: boolean) {
-  const rows = snapshot
+export type FeedQuery =
+  | { snapshot: true }
+  | { snapshot: false; after: number; since: string; roster: string };
+
+// Posts can commit a moment out of id order, so a change feed also looks back
+// a few seconds before the screen's last answer. The screen drops repeats.
+const OVERLAP = "interval '3 seconds'";
+
+export async function readFeed(tokenHash: string, query: FeedQuery): Promise<FeedPayload> {
+  const rows = query.snapshot
     ? await sql<MessageRow>(
         `select * from (
            select ${MESSAGE_COLUMNS}
@@ -238,15 +287,30 @@ export async function readFeed(tokenHash: string, after: number, snapshot: boole
     : await sql<MessageRow>(
         `select ${MESSAGE_COLUMNS}
          ${MESSAGE_FROM}
-         where m.id > $2
+         where m.id > $2 or m.created_at > $3::timestamptz - ${OVERLAP}
          order by m.id asc
          limit 100`,
-        [tokenHash, after],
+        [tokenHash, query.after, query.since],
       );
   const messages = await withReactions(tokenHash, rows.map(toMessage));
 
-  const online = await sql<{ username: string; you: unknown; typing: unknown }>(
-    `select username, (token_hash = $1) as you,
+  let reacted: FeedPayload["reacted"] = [];
+  if (!query.snapshot) {
+    const fresh = new Set(messages.map((message) => message.id));
+    const moved = await sql<{ id: unknown }>(
+      `select id from messages
+       where reacted_at > $1::timestamptz - ${OVERLAP}
+       order by reacted_at desc
+       limit 100`,
+      [query.since],
+    );
+    const ids = moved.map((row) => asId(row.id)).filter((id) => !fresh.has(id));
+    const reactions = await reactionsFor(tokenHash, ids);
+    reacted = ids.map((id) => ({ id, reactions: reactions.get(id) ?? [] }));
+  }
+
+  const people = await sql<{ username: string; you: unknown; typing: unknown; here: unknown }>(
+    `select username, (token_hash = $1) as you, count(*) over ()::int as here,
        (typing_at is not null and typing_at > now() - interval '6 seconds') as typing
      from sessions
      where last_seen > now() - interval '35 seconds'
@@ -254,32 +318,38 @@ export async function readFeed(tokenHash: string, after: number, snapshot: boole
      limit 200`,
     [tokenHash],
   );
+  const online = people.map((row): OnlineUser => ({ username: row.username, you: asBool(row.you) }));
+  const roster = createHash("sha1")
+    .update(online.map((person) => `${person.you ? "*" : ""}${person.username}`).join("\n"))
+    .digest("base64url")
+    .slice(0, 16);
 
-  // The room's clock, and the posts deleted lately, so a screen that still
-  // holds one from an earlier page can drop it.
+  // The room's clock, and the posts deleted lately (or since the last answer),
+  // so a screen that still holds one can drop it.
   const room = await sql<{ now: unknown; gone: string | null }>(
     `select now() as now, (
        select string_agg(id::text, ',') from (
          select id from deleted_messages
-         where deleted_at > now() - interval '${DELETED_MINUTES} minutes'
+         where deleted_at > ${query.snapshot ? `now() - interval '${DELETED_MINUTES} minutes'` : `$1::timestamptz - ${OVERLAP}`}
          order by deleted_at desc
          limit 200
        ) lately
      ) as gone`,
+    query.snapshot ? [] : [query.since],
   );
 
   return {
+    snapshot: query.snapshot,
     messages,
+    reacted,
+    joined: await readJoined(),
     now: asIso(room[0]?.now),
     deleted: (room[0]?.gone ?? "").split(",").filter(Boolean).map(asId),
-    online: online.map(
-      (row): OnlineUser => ({
-        username: row.username,
-        you: asBool(row.you),
-      }),
-    ),
-    typing: online.filter((row) => asBool(row.typing) && !asBool(row.you)).map((row) => row.username),
-    hasEarlier: snapshot && messages.length > 0 ? await hasEarlierThan(messages[0].id) : false,
+    ...(query.snapshot || query.roster !== roster ? { online } : {}),
+    roster,
+    here: asCount(people[0]?.here),
+    typing: people.filter((row) => asBool(row.typing) && !asBool(row.you)).map((row) => row.username),
+    hasEarlier: query.snapshot && messages.length > 0 ? await hasEarlierThan(messages[0].id) : false,
   };
 }
 
@@ -302,6 +372,7 @@ export async function toggleReaction(tokenHash: string, messageId: number, emoji
       [messageId, tokenHash, emoji],
     );
   }
+  await sql("update messages set reacted_at = now() where id = $1", [messageId]);
   const reactions = await reactionsBetween(tokenHash, messageId, messageId);
   return reactions.get(messageId) ?? [];
 }
