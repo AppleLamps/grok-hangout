@@ -1,41 +1,102 @@
 import { readdir, readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 
+type LocalDb = {
+  exec: (sql: string) => Promise<unknown>;
+  query: <T>(text: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+};
+
 const globalForDb = globalThis as unknown as {
   hangoutPool?: pg.Pool;
-  hangoutLocal?: Promise<PGlite>;
+  hangoutLocal?: Promise<LocalDb>;
+  hangoutSchema?: Promise<void>;
 };
+
+const schema = [
+  `create table if not exists sessions (
+    token_hash text primary key,
+    username text not null,
+    created_at timestamptz not null default now(),
+    last_seen timestamptz not null default now()
+  )`,
+  "create index if not exists sessions_last_seen_idx on sessions (last_seen desc)",
+  "create index if not exists sessions_username_idx on sessions (lower(username))",
+  `create table if not exists messages (
+    id bigint generated always as identity primary key,
+    token_hash text not null,
+    username text not null,
+    body text not null,
+    created_at timestamptz not null default now()
+  )`,
+  "create index if not exists messages_token_created_idx on messages (token_hash, created_at desc)",
+];
 
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
   try {
+    await ensureSchema();
     if (databaseUrl !== "") {
-      globalForDb.hangoutPool ??= new pg.Pool({
-        connectionString: databaseUrl,
-        max: 5,
-        idleTimeoutMillis: 10_000,
-        connectionTimeoutMillis: 10_000,
-      });
-      return (await globalForDb.hangoutPool.query(text, params)).rows as T[];
+      return (await pool().query(text, params)).rows as T[];
     }
-    globalForDb.hangoutLocal ??= startLocal().catch((error: unknown) => {
-      globalForDb.hangoutLocal = undefined;
-      throw error;
-    });
-    return (await (await globalForDb.hangoutLocal).query<T>(text, params)).rows;
+    return (await (await local()).query<T>(text, params)).rows;
   } catch (error) {
+    const code =
+      typeof error === "object" && error && "code" in error
+        ? String((error as { code?: unknown }).code ?? "")
+        : "";
     if (databaseUrl === "" && error instanceof Error) console.error(error.message);
-    else console.error("query failed");
+    else console.error(code ? `query failed ${code}` : "query failed");
     throw new Error("query failed");
   }
 }
 
-async function startLocal(): Promise<PGlite> {
+function pool() {
+  if (!globalForDb.hangoutPool) {
+    const created = new pg.Pool({
+      connectionString: databaseUrl,
+      max: 5,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    });
+    created.on("error", () => {
+      console.error("database pool error");
+    });
+    globalForDb.hangoutPool = created;
+  }
+  return globalForDb.hangoutPool;
+}
+
+async function ensureSchema() {
+  globalForDb.hangoutSchema ??= applySchema().catch((error: unknown) => {
+    globalForDb.hangoutSchema = undefined;
+    throw error;
+  });
+  await globalForDb.hangoutSchema;
+}
+
+async function applySchema() {
+  if (databaseUrl !== "") {
+    for (const statement of schema) await pool().query(statement);
+    return;
+  }
+  const db = await local();
+  for (const statement of schema) await db.exec(statement);
+}
+
+async function local(): Promise<LocalDb> {
+  globalForDb.hangoutLocal ??= startLocal().catch((error: unknown) => {
+    globalForDb.hangoutLocal = undefined;
+    throw error;
+  });
+  return globalForDb.hangoutLocal;
+}
+
+async function startLocal(): Promise<LocalDb> {
+  const { PGlite } = await import("@electric-sql/pglite");
   const db = new PGlite();
   const files = (await readdir("migrations").catch(() => []))
     .filter((file) => file.endsWith(".sql"))

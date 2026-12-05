@@ -13,9 +13,10 @@ if (url === "" || files.length === 0) {
 // transaction pooler, which would keep the lock after this script exits.
 const client = new pg.Client({
   connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || url,
+  connectionTimeoutMillis: 15_000,
 });
-await client.connect();
 try {
+  await client.connect();
   await client.query("set lock_timeout = '60s'");
   await client.query("select pg_advisory_lock(7272741)");
   await client.query(
@@ -36,6 +37,14 @@ try {
       throw error;
     }
   }
+} catch (error) {
+  console.error(redact(error));
+  process.exit(1);
 } finally {
-  await client.end();
+  await client.end().catch(() => {});
+}
+
+function redact(error) {
+  const message = error instanceof Error ? error.message : "migrate failed";
+  return message.replace(/postgres(?:ql)?:\/\/\S+/gi, "postgres://redacted");
 }

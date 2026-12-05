@@ -67,8 +67,13 @@ export async function pruneMessages() {
   );
 }
 
+let lastPrune = 0;
+
 export async function enterRoom(sessionId: string, username: string) {
-  await pruneSessions();
+  if (Date.now() - lastPrune > 30_000) {
+    lastPrune = Date.now();
+    await pruneSessions();
+  }
   const updated = await sql<{ username: string }>(
     "update sessions set last_seen = now() where token_hash = $1 returning username",
     [sessionId],

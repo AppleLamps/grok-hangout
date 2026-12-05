@@ -89,13 +89,18 @@ export function isSameSiteWrite(request: Request) {
   if (site === "same-origin") return true;
   if (site === "cross-site" || site === "same-site") return false;
   const origin = request.headers.get("origin");
-  const host = request.headers.get("host");
-  if (!origin || !host) return false;
+  if (!origin) return false;
+  let originHost = "";
   try {
-    return new URL(origin).host === host;
+    originHost = new URL(origin).host;
   } catch {
     return false;
   }
+  const hosts = [request.headers.get("host"), request.headers.get("x-forwarded-host")]
+    .flatMap((value) => value?.split(",") ?? [])
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return hosts.includes(originHost);
 }
 
 export function clientKey(request: Request) {
