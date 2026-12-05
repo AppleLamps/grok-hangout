@@ -12,11 +12,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Avatar } from "@/components/avatar";
 import { MessageText, mentions } from "@/components/message-text";
-import { XMark } from "@/components/x-mark";
 import { lengthOf } from "@/lib/text";
-import { formatAge } from "@/lib/time";
+import { nameColor } from "@/lib/name-color";
 import type { FeedPayload, OnlineUser, RoomMessage } from "@/lib/types";
 
 async function errorFrom(response: Response) {
@@ -31,8 +29,13 @@ async function errorFrom(response: Response) {
 
 type Share = { copied: boolean; copy: () => Promise<void> };
 
+// The thread is laid out as a log: time, name, then what was said. The
+// composer uses the same columns, so a draft sits where the post will land.
+const COLUMNS = "sm:grid sm:grid-cols-[2.75rem_8.5rem_minmax(0,1fr)] sm:gap-x-3";
+const TEXT_COLUMN = "sm:pl-[220px]";
+
 const textAction =
-  "inline-flex min-h-11 items-center rounded-sm text-[15px] leading-5 text-[#1d9bf0] underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none";
+  "inline-flex min-h-11 items-center underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none lg:min-h-8";
 
 // Who is here, how to bring more people in, and the way out. The desktop rail
 // and the phone sheet both show this.
@@ -48,45 +51,42 @@ function RoomRail({
   onLeave: () => void;
 }) {
   return (
-    <>
+    <div className="px-5 text-[15px] leading-5">
       <ul>
         {people.map((person, index) => (
-          <li key={`${person.username}-${index}`}>
+          <li key={`${person.username}-${index}`} className="flex min-h-11 items-center gap-2 lg:min-h-8">
             {person.you ? (
-              <div className="flex min-h-[60px] items-center gap-3 px-4 py-2">
-                <Avatar name={person.username} size={40} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] leading-5 font-bold">@{person.username}</p>
-                  <p className="text-[13px] leading-4 text-[#71767b]">You</p>
-                </div>
+              <>
+                <span className="min-w-0 truncate font-semibold" style={{ color: nameColor(person.username) }}>
+                  @{person.username}
+                </span>
+                <span className="text-[13px] text-muted-foreground">you</span>
                 <button
                   type="button"
                   onClick={onLeave}
-                  className="-mr-2 h-11 shrink-0 rounded-full px-3 text-[14px] font-bold text-[#71767b] transition-colors hover:bg-[#f4212e]/10 hover:text-[#f4212e] focus-visible:ring-2 focus-visible:ring-[#1d9bf0] focus-visible:outline-none"
+                  className="ml-auto inline-flex min-h-11 shrink-0 items-center text-[13px] text-muted-foreground underline decoration-transparent underline-offset-4 hover:text-destructive hover:decoration-destructive focus-visible:text-destructive focus-visible:decoration-destructive focus-visible:outline-none lg:min-h-8"
                 >
                   Leave
                 </button>
-              </div>
+              </>
             ) : (
               <button
                 type="button"
                 onClick={() => onMention(person.username)}
                 title={`Mention @${person.username}`}
-                className="flex min-h-[60px] w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-white/[0.03] focus-visible:bg-white/[0.06] focus-visible:outline-none"
+                className="inline-flex min-h-11 max-w-full min-w-0 items-center font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none lg:min-h-8"
+                style={{ color: nameColor(person.username) }}
               >
-                <Avatar name={person.username} size={40} />
-                <span className="min-w-0 truncate text-[15px] font-bold">@{person.username}</span>
+                <span className="truncate">@{person.username}</span>
                 <span className="sr-only">, mention in your post</span>
               </button>
             )}
           </li>
         ))}
       </ul>
-      <div className="mt-2 border-t border-[#2f3336] px-4 pt-4">
-        <p className="text-[15px] leading-5 text-[#71767b]">
-          One thread, open to anyone with the link. Your name is yours until you leave.
-        </p>
-        <p className="mt-1 flex flex-wrap gap-x-5">
+      <div className="mt-4 border-t border-border pt-4 text-[13px] text-muted-foreground">
+        <p>One thread, open to anyone with the link. Your name is yours until you leave.</p>
+        <p className="mt-1 flex flex-wrap gap-x-4 text-foreground lg:mt-2">
           <button type="button" onClick={() => void share.copy()} className={textAction}>
             {share.copied ? "Link copied" : "Copy invite link"}
           </button>
@@ -99,7 +99,7 @@ function RoomRail({
           </button>
         </p>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -173,33 +173,33 @@ function LeaveDialog({
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-[#5b7083]/40 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[min(320px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-black p-6 text-[#e7e9ea] shadow-[0_0_0_1px_#2f3336] transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
-          <AlertDialog.Title className="text-[20px] leading-6 font-extrabold tracking-tight">
+        <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-black/60 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[min(340px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-popover p-5 text-popover-foreground transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+          <AlertDialog.Title className="font-heading text-[22px] leading-7 font-extrabold tracking-[-0.02em]">
             Leave the room?
           </AlertDialog.Title>
-          <AlertDialog.Description className="mt-2 text-[15px] leading-5 text-[#71767b]">
+          <AlertDialog.Description className="mt-1 text-[15px] leading-5 text-muted-foreground">
             Your name frees up, and someone else can take it.
           </AlertDialog.Description>
-          <div className="mt-6 flex flex-col gap-3">
-            <Button
-              type="button"
-              onClick={onLeave}
-              className="h-11 rounded-full bg-[#f4212e] text-[15px] font-bold text-white hover:bg-[#dc1e29]"
-            >
-              Leave
-            </Button>
+          <div className="mt-6 flex justify-end gap-2">
             <AlertDialog.Close
               render={
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-11 rounded-full border border-[#536471] text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818]"
+                  className="h-11 rounded-md border border-input px-5 text-[15px] font-semibold hover:bg-accent"
                 />
               }
             >
               Stay
             </AlertDialog.Close>
+            <Button
+              type="button"
+              onClick={onLeave}
+              className="h-11 rounded-md bg-destructive px-5 text-[15px] font-semibold text-primary-foreground hover:bg-destructive/90"
+            >
+              Leave
+            </Button>
           </div>
         </AlertDialog.Popup>
       </AlertDialog.Portal>
@@ -230,7 +230,6 @@ export function RoomScreen({
   const [unread, setUnread] = useState(0);
   const knownIds = useRef<Set<number> | null>(null);
   const share = useCopyLink();
-  const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
@@ -254,11 +253,6 @@ export function RoomScreen({
       window.removeEventListener("pagehide", flush);
       flush();
     };
-  }, []);
-
-  useEffect(() => {
-    const clock = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(clock);
   }, []);
 
   useEffect(() => {
@@ -551,182 +545,149 @@ export function RoomScreen({
   }
 
   const remaining = 280 - lengthOf(draft);
-  const countColor = remaining < 0 ? "#f4212e" : remaining <= 20 ? "#1d9bf0" : "#71767b";
   const canPost = !sending && draft.trim().length > 0 && remaining >= 0;
 
+  const solid =
+    "rounded-md bg-primary font-semibold text-primary-foreground hover:bg-primary/90 disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100";
+
   return (
-    <div className="mx-auto grid h-dvh w-full max-w-[600px] grid-cols-1 bg-black text-[#e7e9ea] lg:max-w-[950px] lg:grid-cols-[600px_minmax(0,1fr)]">
-      <main className="relative flex h-dvh min-w-0 flex-col sm:border-x sm:border-[#2f3336]">
-        <header className="z-20 flex h-[53px] shrink-0 items-center justify-between gap-3 border-b border-[#2f3336] px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <XMark className="size-6 shrink-0" />
-            <div className="min-w-0">
-              <h1 className="text-[17px] leading-5 font-extrabold tracking-tight sm:text-[20px] sm:leading-6">
-                The Hangout
-              </h1>
-              <p className="truncate text-[13px] leading-4 text-[#71767b]">
-                {live ? "Open room" : "Reconnecting…"}
-              </p>
-            </div>
+    <div className="mx-auto grid h-dvh w-full max-w-[1000px] grid-cols-1 lg:grid-cols-[minmax(0,1fr)_15rem]">
+      <main className="relative flex h-dvh min-w-0 flex-col border-border sm:border-x">
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+          <div className="flex min-w-0 items-baseline gap-3">
+            <h1 className="font-heading text-[22px] leading-none font-extrabold tracking-[-0.02em]">The Hangout</h1>
+            <p className="flex items-center gap-1.5 truncate text-[13px] text-muted-foreground">
+              <span className={`size-1.5 rounded-full ${live ? "bg-signal" : "bg-muted-foreground"}`} />
+              {live ? "live" : "reconnecting…"}
+            </p>
           </div>
           <Button
             type="button"
             variant="ghost"
             onClick={() => setPeopleOpen(true)}
-            className="-mr-2 h-11 shrink-0 rounded-full px-3 text-[14px] font-bold text-[#e7e9ea] hover:bg-[#181818] lg:hidden"
+            className="-mr-2 h-11 shrink-0 rounded-md px-3 text-[14px] font-semibold hover:bg-accent lg:hidden"
           >
             {online.length} here
           </Button>
         </header>
 
         {feedError ? (
-          <p role="status" className="border-b border-[#2f3336] px-4 py-2 text-[13px] text-[#71767b]">
+          <p role="status" className="border-b border-border px-4 py-2 text-[13px] text-muted-foreground">
             {feedError}
           </p>
         ) : null}
 
         <div ref={scroller} onScroll={onScroll} className="room-scroll min-h-0 flex-1 overflow-y-auto">
-          {!ready ? (
-            <div aria-hidden="true" className="pt-2">
-              {Array.from({ length: 4 }, (_, index) => (
-                <div key={index} className="flex gap-3 px-4 py-3">
-                  <div className="size-10 animate-pulse rounded-full bg-[#16181c]" />
-                  <div className="flex-1 space-y-2 pt-1">
-                    <div className="h-3 w-28 animate-pulse rounded-full bg-[#16181c]" />
-                    <div className="h-3 w-full animate-pulse rounded-full bg-[#16181c]" />
-                    <div className="h-3 w-2/3 animate-pulse rounded-full bg-[#16181c]" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : messages.length === 0 ? (
-            <div className="flex min-h-full items-center px-8 py-10">
-              <div className="mx-auto w-full max-w-[340px]">
-                <h2 className="text-[31px] leading-9 font-extrabold tracking-[-0.02em]">
-                  {online.length > 1 ? "Nobody's posted yet." : "It's just you in here."}
-                </h2>
-                <p className="mt-2 text-[15px] leading-5 text-[#71767b]">
-                  {online.length > 1
-                    ? `${online.length} people are here and the thread is empty. Say hello.`
-                    : "Post something to get it going, or send the link to someone."}
-                </p>
-                {online.length > 1 ? null : (
-                  <Button
-                    type="button"
-                    onClick={() => void share.copy()}
-                    className="mt-7 h-11 rounded-full bg-[#1d9bf0] px-6 text-[15px] font-bold text-white hover:bg-[#1a8cd8]"
-                  >
-                    {share.copied ? "Link copied" : "Copy invite link"}
-                  </Button>
-                )}
+          <div className="relative flex min-h-full flex-col justify-end py-3 sm:before:absolute sm:before:inset-y-0 sm:before:left-[214px] sm:before:w-px sm:before:bg-border">
+            {!ready ? (
+              <div aria-hidden="true" className={`space-y-3 px-4 ${TEXT_COLUMN}`}>
+                {["w-3/5", "w-4/5", "w-2/5"].map((width) => (
+                  <div key={width} className={`h-3 animate-pulse rounded-sm bg-secondary ${width}`} />
+                ))}
               </div>
-            </div>
-          ) : (
-            <ol className="list-none py-2">
-              {messages.map((message, index) => {
-                const previous = messages[index - 1];
-                const gap = previous ? Date.parse(message.createdAt) - Date.parse(previous.createdAt) : Number.POSITIVE_INFINITY;
-                const forMe = !message.mine && mentions(message.body, username);
-                const continued =
-                  previous !== undefined &&
-                  previous.username === message.username &&
-                  gap >= 0 &&
-                  gap < 3 * 60 * 1000;
-                return (
-                  <li
-                    key={message.id}
-                    className={`group px-4 transition-colors hover:bg-white/[0.03] ${continued ? "pb-1.5" : "pt-2.5 pb-1.5"} ${forMe ? "bg-[#ffd400]/[0.07] shadow-[inset_3px_0_0_#ffd400]" : ""}`}
-                  >
-                    <div className="flex gap-3">
-                      {continued ? (
+            ) : messages.length === 0 ? (
+              <p className={`max-w-[640px] px-4 text-[15px] leading-6 text-muted-foreground ${TEXT_COLUMN}`}>
+                {online.length > 1 ? (
+                  <>{online.length} people are here and nobody has posted yet. Say hello.</>
+                ) : (
+                  <>
+                    You walked in as <span style={{ color: nameColor(username) }}>@{username}</span>. Nobody
+                    else is here yet.{" "}
+                    <button type="button" onClick={() => void share.copy()} className="text-foreground underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none">
+                      {share.copied ? "Link copied" : "Copy the invite link"}
+                    </button>{" "}
+                    to bring someone in.
+                  </>
+                )}
+              </p>
+            ) : (
+              <ol className="list-none">
+                {messages.map((message, index) => {
+                  const previous = messages[index - 1];
+                  const gap = previous
+                    ? Date.parse(message.createdAt) - Date.parse(previous.createdAt)
+                    : Number.POSITIVE_INFINITY;
+                  const forMe = !message.mine && mentions(message.body, username);
+                  const continued =
+                    previous !== undefined &&
+                    previous.username === message.username &&
+                    gap >= 0 &&
+                    gap < 3 * 60 * 1000;
+                  const deleteButton =
+                    message.mine && !message.pending ? (
+                      <button
+                        type="button"
+                        onClick={() => remove(message)}
+                        aria-label={`Delete your post: ${snippet(message.body)}`}
+                        className="shrink-0 self-start text-[13px] text-muted-foreground underline decoration-transparent underline-offset-4 hover:text-destructive hover:decoration-destructive focus-visible:text-destructive focus-visible:outline-none sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                      >
+                        Delete
+                      </button>
+                    ) : null;
+                  return (
+                    <li
+                      key={message.id}
+                      className={`group px-4 text-[15px] leading-6 transition-colors hover:bg-white/[0.03] sm:items-baseline ${COLUMNS} ${continued ? "" : "pt-3 first:pt-0 sm:pt-2"} ${forMe ? "bg-signal/10 shadow-[inset_2px_0_0_var(--signal)]" : ""}`}
+                    >
+                      <div className={`${continued ? "hidden" : "flex"} items-baseline gap-2 sm:contents`}>
                         <time
                           dateTime={message.createdAt}
                           title={new Date(message.createdAt).toLocaleString()}
-                          className="w-10 shrink-0 pt-0.5 text-right text-[11px] leading-4 text-[#71767b] tabular-nums opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                          className={`order-2 text-[12px] text-muted-foreground tabular-nums sm:order-none sm:text-right ${continued ? "sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100" : ""}`}
                         >
-                          {message.pending ? "" : clockTime(message.createdAt)}
+                          {message.pending ? "…" : clockTime(message.createdAt)}
                         </time>
-                      ) : (
-                        <Avatar name={message.username} />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        {continued ? null : (
-                          <div className="flex items-baseline gap-1">
-                            {message.mine ? (
-                              <span className="truncate text-[15px] font-bold">@{message.username}</span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => mention(message.username)}
-                                title={`Mention @${message.username}`}
-                                className="truncate text-[15px] font-bold hover:underline focus-visible:underline focus-visible:outline-none"
-                              >
-                                @{message.username}
-                              </button>
-                            )}
-                            <time
-                              dateTime={message.createdAt}
-                              title={new Date(message.createdAt).toLocaleString()}
-                              className="shrink-0 text-[15px] text-[#71767b]"
-                            >
-                              · {message.pending ? "sending" : formatAge(message.createdAt, now)}
-                            </time>
-                            {message.mine && !message.pending ? (
-                              <button
-                                type="button"
-                                onClick={() => remove(message)}
-                                aria-label={`Delete your post: ${snippet(message.body)}`}
-                                className="ml-auto text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                              >
-                                Delete
-                              </button>
-                            ) : null}
-                          </div>
+                        {continued ? (
+                          <span aria-hidden="true" />
+                        ) : message.mine ? (
+                          <span
+                            className="min-w-0 truncate font-semibold sm:text-right"
+                            style={{ color: nameColor(message.username) }}
+                          >
+                            @{message.username}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => mention(message.username)}
+                            title={`Mention @${message.username}`}
+                            className="min-w-0 truncate font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none sm:text-right"
+                            style={{ color: nameColor(message.username) }}
+                          >
+                            @{message.username}
+                          </button>
                         )}
-                        <div className={`flex gap-3 ${message.pending ? "opacity-60" : ""}`}>
-                          <div className="min-w-0 flex-1">
-                            <MessageText text={message.body} me={username} />
-                          </div>
-                          {continued && message.mine && !message.pending ? (
-                            <button
-                              type="button"
-                              onClick={() => remove(message)}
-                              aria-label={`Delete your post: ${snippet(message.body)}`}
-                              className="shrink-0 self-center text-[13px] text-[#71767b] opacity-100 hover:text-[#f4212e] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                            >
-                              Delete
-                            </button>
-                          ) : null}
-                        </div>
                       </div>
-                    </div>
+                      <div className={`flex min-w-0 gap-3 ${message.pending ? "opacity-60" : ""}`}>
+                        <div className="min-w-0 flex-1">
+                          <MessageText text={message.body} me={username} />
+                        </div>
+                        {deleteButton}
+                      </div>
+                    </li>
+                  );
+                })}
+                {unseen > 0 ? (
+                  <li className="sticky bottom-0 z-10 flex list-none justify-center pt-2">
+                    <Button type="button" onClick={jumpToLatest} className={`h-8 px-3 text-[13px] shadow-lg ${solid}`}>
+                      <ArrowDown className="mr-1 size-3.5" />
+                      {unseen === 1 ? "1 new post" : `${unseen} new posts`}
+                    </Button>
                   </li>
-                );
-              })}
-              {unseen > 0 ? (
-                <li className="sticky bottom-3 z-10 flex list-none justify-center">
-                  <Button
-                    type="button"
-                    onClick={jumpToLatest}
-                    className="h-8 rounded-full bg-[#1d9bf0] px-4 text-[14px] font-bold text-white shadow-lg hover:bg-[#1a8cd8]"
-                  >
-                    <ArrowDown className="mr-1 size-4" />
-                    {unseen === 1 ? "1 new post" : `${unseen} new posts`}
-                  </Button>
-                </li>
-              ) : null}
-            </ol>
-          )}
+                ) : null}
+              </ol>
+            )}
+          </div>
         </div>
 
         <div role="status" aria-live="polite" className="relative z-30 h-0">
           {undo ? (
-            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-4 rounded-full bg-[#1d9bf0] py-1.5 pr-1.5 pl-4 text-[15px] whitespace-nowrap text-white shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-in fade-in slide-in-from-bottom-2">
+            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md bg-primary py-1 pr-1 pl-3 text-[14px] whitespace-nowrap text-primary-foreground shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-in fade-in slide-in-from-bottom-2">
               <span>Post deleted</span>
               <button
                 type="button"
                 onClick={undoDelete}
-                className="rounded-full bg-white/15 px-3 py-1 font-bold hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+                className="rounded-sm bg-primary-foreground px-2.5 py-1 font-semibold text-primary hover:bg-primary-foreground/85 focus-visible:ring-2 focus-visible:ring-signal focus-visible:outline-none"
               >
                 Undo
               </button>
@@ -739,60 +700,59 @@ export function RoomScreen({
             event.preventDefault();
             void post();
           }}
-          className="shrink-0 border-t border-[#2f3336] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] transition-colors focus-within:border-[#1d9bf0] sm:pt-3 sm:pb-3"
+          className={`shrink-0 border-t border-border px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] transition-colors focus-within:border-muted-foreground sm:pb-3 ${COLUMNS}`}
         >
-          <div className="flex items-end gap-3 sm:items-start">
-            <span className="hidden sm:contents">
-              <Avatar name={username} />
-            </span>
-            <label htmlFor="composer" className="sr-only">
-              What&apos;s happening?
-            </label>
-            <Textarea
-              id="composer"
-              ref={composer}
-              value={draft}
-              onChange={(event) => {
-                const chars = Array.from(event.target.value);
-                setDraft(chars.length > 300 ? chars.slice(0, 300).join("") : event.target.value);
-              }}
-              onKeyDown={onDraftKeyDown}
-              placeholder="What's happening?"
-              rows={1}
-              maxLength={2000}
-              className="max-h-40 min-h-10 resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[17px] leading-6 shadow-none placeholder:text-[#71767b] focus-visible:ring-0 sm:text-[20px] md:text-[20px] dark:bg-transparent!"
-            />
-            <Button
-              type="submit"
-              disabled={!canPost}
-              className="mb-0.5 h-9 min-w-[64px] shrink-0 rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100 sm:hidden"
-            >
-              Post
-            </Button>
-          </div>
-          {postError ? (
-            <p role="alert" className="pt-1 text-[13px] leading-5 text-[#f4212e] sm:pl-[52px]">
-              {postError}
-            </p>
-          ) : null}
-          <div
-            className={`mt-1 items-center justify-end gap-3 sm:flex sm:pl-[52px] ${draft.length > 0 ? "flex" : "hidden"}`}
+          <span className="hidden sm:block" />
+          <span
+            aria-hidden="true"
+            className="hidden truncate pt-2 text-right text-[15px] leading-6 font-semibold sm:block"
+            style={{ color: nameColor(username) }}
           >
-            <p className="mr-auto hidden text-[13px] text-[#71767b] md:block">
-              Enter to post, Shift+Enter for a new line
-            </p>
-            {draft.length > 0 ? (
-              <span className="text-[13px] tabular-nums" style={{ color: countColor }}>
-                {remaining}
-              </span>
+            @{username}
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-end gap-3">
+              <label htmlFor="composer" className="sr-only">
+                Your post
+              </label>
+              <Textarea
+                id="composer"
+                ref={composer}
+                value={draft}
+                onChange={(event) => {
+                  const chars = Array.from(event.target.value);
+                  setDraft(chars.length > 300 ? chars.slice(0, 300).join("") : event.target.value);
+                }}
+                onKeyDown={onDraftKeyDown}
+                placeholder="Say something"
+                rows={1}
+                maxLength={2000}
+                className="max-h-40 min-h-10 resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[16px] leading-6 shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[15px] md:text-[15px] dark:bg-transparent!"
+              />
+              <Button type="submit" disabled={!canPost} className={`mb-0.5 h-9 shrink-0 px-4 text-[14px] sm:hidden ${solid}`}>
+                Post
+              </Button>
+            </div>
+            {postError ? (
+              <p role="alert" className="pt-1 text-[13px] leading-5 text-destructive">
+                {postError}
+              </p>
             ) : null}
-            <Button
-              type="submit"
-              disabled={!canPost}
-              className="hidden h-9 min-w-[72px] rounded-full bg-[#e7e9ea] px-4 text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100 sm:inline-flex"
-            >
-              Post
-            </Button>
+            <div className={`items-center justify-end gap-3 sm:flex ${draft.length > 0 ? "flex" : "hidden"}`}>
+              <p className="mr-auto hidden text-[12px] text-muted-foreground md:block">
+                Enter to post, Shift+Enter for a new line
+              </p>
+              {draft.length > 0 ? (
+                <span
+                  className={`text-[12px] tabular-nums ${remaining < 0 ? "text-destructive" : remaining <= 20 ? "text-signal" : "text-muted-foreground"}`}
+                >
+                  {remaining}
+                </span>
+              ) : null}
+              <Button type="submit" disabled={!canPost} className={`hidden h-8 px-4 text-[14px] sm:inline-flex ${solid}`}>
+                Post
+              </Button>
+            </div>
           </div>
         </form>
         <p aria-live="polite" className="sr-only">
@@ -800,24 +760,19 @@ export function RoomScreen({
         </p>
       </main>
 
-      <aside className="room-scroll hidden h-dvh overflow-y-auto pb-6 pl-4 lg:block">
-        <h2 className="flex h-[53px] items-center gap-2 px-4 text-[20px] font-extrabold tracking-tight">
+      <aside className="room-scroll hidden h-dvh overflow-y-auto pb-6 lg:block">
+        <h2 className="flex h-14 items-center gap-2 px-5 text-[13px] text-muted-foreground">
           Here now
-          <span className="text-[15px] font-normal tracking-normal text-[#71767b] tabular-nums">
-            {online.length}
-          </span>
+          <span className="tabular-nums">{online.length}</span>
         </h2>
         <RoomRail people={online} share={share} onMention={mention} onLeave={() => setLeaveOpen(true)} />
       </aside>
 
       <Sheet open={peopleOpen} onOpenChange={setPeopleOpen}>
-        <SheetContent
-          side="right"
-          className="w-full gap-0 border-[#2f3336] bg-[#000000]! text-[#e7e9ea] opacity-100! sm:max-w-sm"
-        >
-          <SheetHeader className="pr-12">
-            <SheetTitle className="text-[20px] font-extrabold tracking-tight">Here now</SheetTitle>
-            <SheetDescription className="text-[#71767b]">{online.length} in the room</SheetDescription>
+        <SheetContent side="right" className="w-full gap-0 border-border bg-background! opacity-100! sm:max-w-xs">
+          <SheetHeader className="px-5 pr-12">
+            <SheetTitle className="font-heading text-[22px] font-extrabold tracking-[-0.02em]">Here now</SheetTitle>
+            <SheetDescription>{online.length} in the room</SheetDescription>
           </SheetHeader>
           <div className="room-scroll min-h-0 flex-1 overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
             <RoomRail people={online} share={share} onMention={mention} onLeave={() => setLeaveOpen(true)} />

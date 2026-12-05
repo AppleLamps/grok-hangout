@@ -1,9 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Bricolage_Grotesque, Instrument_Sans } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-inter",
+const body = Instrument_Sans({
+  variable: "--font-body",
+  subsets: ["latin"],
+});
+
+const display = Bricolage_Grotesque({
+  variable: "--font-display",
   subsets: ["latin"],
 });
 
@@ -26,7 +31,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#000000",
+  themeColor: "#100f0d",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
@@ -35,8 +40,8 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${inter.variable} dark h-full antialiased`}>
-      <body className="min-h-dvh bg-black text-[#e7e9ea]">{children}</body>
+    <html lang="en" className={`${body.variable} ${display.variable} dark h-full antialiased`}>
+      <body className="min-h-dvh">{children}</body>
     </html>
   );
 }

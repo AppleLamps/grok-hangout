@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { nameColor } from "@/lib/name-color";
 
 const URL_RE = /https?:\/\/[^\s<]+/gi;
 // Same characters as a room name. Must not follow a letter, digit or
@@ -23,7 +24,8 @@ function withMentions(text: string, me: string | undefined, keyBase: number) {
     parts.push(
       <span
         key={`m-${keyBase}-${start}`}
-        className={isMe ? "rounded bg-[#ffd400]/15 px-0.5 font-bold text-[#ffd400]" : "text-[#1d9bf0]"}
+        className={isMe ? "font-semibold underline decoration-signal decoration-2 underline-offset-4" : undefined}
+        style={{ color: nameColor(match[1]) }}
       >
         {match[0]}
       </span>,
@@ -68,7 +70,7 @@ export function MessageText({ text, me }: { text: string; me?: string }) {
           href={href}
           target="_blank"
           rel="noreferrer noopener"
-          className="text-[#1d9bf0] hover:underline"
+          className="underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
         >
           {href}
         </a>,
@@ -80,5 +82,5 @@ export function MessageText({ text, me }: { text: string; me?: string }) {
     last = start + raw.length;
   }
   if (last < text.length) parts.push(...withMentions(text.slice(last), me, last));
-  return <p className="whitespace-pre-wrap break-words text-[15px] leading-5">{parts}</p>;
+  return <p className="break-words whitespace-pre-wrap">{parts}</p>;
 }
