@@ -129,6 +129,9 @@
   body {
     @apply bg-background text-foreground;
     font-size: 15px;
+    background:
+      radial-gradient(900px 480px at 50% -80px, rgba(29, 155, 240, 0.18), transparent 55%),
+      #000000;
   }
   ::selection {
     background: #1d9bf0;

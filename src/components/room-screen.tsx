@@ -49,7 +49,7 @@ function PeopleList({ people }: { people: OnlineUser[] }) {
 
 function RoomNotes() {
   return (
-    <section className="mt-4 rounded-2xl bg-[#16181c] p-4">
+    <section className="mt-4 rounded-2xl border border-[#2f3336] bg-[#16181c] p-4">
       <h2 className="text-[20px] font-extrabold tracking-tight">The room</h2>
       <p className="mt-2 text-[15px] leading-5">
         One thread, shared by everyone with the link. Your name stays while you&apos;re here.
@@ -292,7 +292,7 @@ export function RoomScreen({
         </div>
         <div
           aria-current="page"
-          className="flex w-fit items-center gap-4 self-center rounded-full px-3 py-3 text-xl font-bold transition-colors hover:bg-[#181818] xl:self-start"
+          className="flex w-fit items-center gap-4 self-center rounded-full bg-[#16181c] px-3 py-3 text-xl font-bold xl:self-start"
         >
           <MessagesSquare className="size-6" />
           <span className="hidden xl:inline">Room</span>
@@ -310,13 +310,15 @@ export function RoomScreen({
       </nav>
 
       <main className="relative flex h-dvh min-w-0 flex-col sm:border-x sm:border-[#2f3336]">
-        <header className="z-20 flex h-[53px] shrink-0 items-center justify-between border-b border-[#2f3336] bg-black/80 px-4 backdrop-blur-md">
+        <header className="z-20 flex h-16 shrink-0 items-center justify-between border-b border-[#2f3336] bg-black/75 px-4 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <XMark className="size-6 sm:hidden" />
             <div>
-              <h1 className="text-[17px] leading-5 font-bold">The Hangout</h1>
+              <h1 className="text-[20px] leading-6 font-extrabold tracking-tight">The Hangout</h1>
               <p className="flex items-center gap-1.5 text-[13px] leading-4 text-[#71767b]">
-                <span className={`size-1.5 rounded-full ${live ? "bg-[#1d9bf0]" : "bg-[#71767b]"}`} />
+                <span
+                  className={`size-1.5 rounded-full ${live ? "bg-[#1d9bf0] shadow-[0_0_10px_#1d9bf0]" : "bg-[#71767b]"}`}
+                />
                 {live ? "Live" : "Reconnecting"}
               </p>
             </div>
@@ -362,15 +364,27 @@ export function RoomScreen({
                 </div>
               ))}
             </div>
-          ) : messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center px-8 text-center">
-              <h2 className="text-[22px] font-extrabold tracking-tight">The room is quiet</h2>
-              <p className="mt-2 max-w-[280px] text-[15px] leading-5 text-[#71767b]">
-                Say something. The first post sets the tone.
-              </p>
-            </div>
           ) : (
-            <ol className="flex min-h-full list-none flex-col justify-end">
+            <div className="flex min-h-full flex-col">
+              <div className="px-4 pt-5">
+                <div className="overflow-hidden rounded-2xl border border-[#2f3336] bg-[linear-gradient(165deg,rgba(29,155,240,0.28),#16181c_58%)] px-5 py-5">
+                  <p className="flex items-center gap-2 text-[13px] font-bold tracking-[0.16em] text-[#1d9bf0]">
+                    <span className="size-2 rounded-full bg-[#1d9bf0] shadow-[0_0_12px_#1d9bf0]" />
+                    OPEN THREAD
+                  </p>
+                  <h2 className="mt-3 max-w-[18rem] text-[30px] leading-[1.1] font-extrabold tracking-[-0.04em]">
+                    {messages.length === 0 ? "The room is quiet." : "Talk in the open."}
+                  </h2>
+                  <p className="mt-2 text-[15px] leading-5 text-[#c4c8cb]">
+                    {online.length === 1 ? "Just you so far." : `${online.length} people in here.`}{" "}
+                    {messages.length === 0
+                      ? "The first post sets the tone."
+                      : "Everyone with the link can read this."}
+                  </p>
+                </div>
+              </div>
+              {messages.length === 0 ? <div className="flex-1" /> : null}
+            <ol className="mt-2 list-none pb-2">
               {messages.map((message, index) => {
                 const previous = messages[index - 1];
                 const gap = previous ? Date.parse(message.createdAt) - Date.parse(previous.createdAt) : Number.POSITIVE_INFINITY;
@@ -382,7 +396,7 @@ export function RoomScreen({
                 return (
                   <li
                     key={message.id}
-                    className={`group px-4 transition-colors hover:bg-white/[0.03] ${continued ? "pb-2" : "py-3"} ${index > 0 && !continued ? "border-t border-[#2f3336]" : ""}`}
+                    className={`group mx-2 rounded-xl px-2 transition-colors hover:bg-white/[0.04] ${continued ? "pb-1.5" : "py-2.5"} ${message.mine ? "bg-[#1d9bf0]/[0.06]" : ""}`}
                   >
                     <div className="flex gap-3">
                       {continued ? (
@@ -443,6 +457,7 @@ export function RoomScreen({
                 </li>
               ) : null}
             </ol>
+            </div>
           )}
         </div>
 
@@ -451,7 +466,7 @@ export function RoomScreen({
             event.preventDefault();
             void post();
           }}
-          className="shrink-0 border-t border-[#2f3336] bg-black px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          className="mx-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0 rounded-2xl border border-[#2f3336] bg-[#16181c] px-4 pt-3 pb-3 shadow-[0_-20px_60px_rgba(0,0,0,0.45)] focus-within:border-[#1d9bf0]"
         >
           <div className="flex gap-3">
             <Avatar name={username} />
@@ -498,8 +513,13 @@ export function RoomScreen({
       </main>
 
       <aside className="room-scroll hidden h-dvh overflow-y-auto px-4 lg:block xl:px-6">
-        <section className="mt-3 rounded-2xl bg-[#16181c]">
-          <h2 className="px-4 py-3 text-[20px] font-extrabold tracking-tight">Here now</h2>
+        <section className="mt-3 rounded-2xl border border-[#2f3336] bg-[#16181c]">
+          <h2 className="flex items-center justify-between px-4 py-3 text-[20px] font-extrabold tracking-tight">
+            Here now
+            <span className="rounded-full bg-[#1d9bf0]/15 px-2 py-0.5 text-[13px] font-bold text-[#1d9bf0]">
+              {online.length}
+            </span>
+          </h2>
           <PeopleList people={online} />
         </section>
         <RoomNotes />

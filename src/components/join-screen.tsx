@@ -69,8 +69,8 @@ export function JoinScreen({
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-black px-6 py-10 text-[#e7e9ea]">
-      <div className="w-full max-w-[440px]">
+    <main className="flex min-h-dvh items-center justify-center px-6 py-10 text-[#e7e9ea]">
+      <div className="w-full max-w-[460px] rounded-3xl border border-[#2f3336] bg-[#000000]/80 px-6 py-8 shadow-[0_0_80px_rgba(29,155,240,0.12)] sm:px-8">
         <XMark className="size-11" />
         <p className="mt-8 text-[13px] font-bold tracking-[0.16em] text-[#71767b]">LIVE ROOM</p>
         <h1 className="mt-2 text-[42px] leading-none font-extrabold tracking-[-0.04em]">The Hangout</h1>

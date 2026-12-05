@@ -21,6 +21,7 @@ export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
         background: color,
         color: "#fff",
         fontSize: size < 36 ? 13 : 16,
+        boxShadow: `0 0 0 1px rgba(255,255,255,0.14), 0 8px 20px ${color}33`,
       }}
     >
       {letter}
