@@ -71,16 +71,17 @@ export async function pruneMessages() {
 
 let lastPrune = 0;
 
-export async function claimJoinSlot() {
+export async function claimRateSlot(kind: "join" | "post", subject: string, limit: number) {
   const rows = await sql(
     `with recent as (
        select count(*)::int as n
        from rate_events
-       where kind = 'join' and created_at > now() - interval '60 seconds'
+       where kind = $1 and subject = $2 and created_at > now() - interval '60 seconds'
      )
-     insert into rate_events (kind)
-     select 'join' from recent where n < 30
+     insert into rate_events (kind, subject)
+     select $1, $2 from recent where n < $3
      returning 1`,
+    [kind, subject, limit],
   );
   return rows.length > 0;
 }

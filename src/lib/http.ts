@@ -4,6 +4,7 @@ import { enterRoom } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export const SESSION_COOKIE = "hangout_session";
+export const VISITOR_COOKIE = "hangout_visitor";
 
 export function json(data: unknown, status = 200) {
   return Response.json(data, {
@@ -67,6 +68,15 @@ export async function readCaller(value: string | undefined): Promise<Caller | nu
   } catch {
     return null;
   }
+}
+
+export async function visitorId() {
+  const jar = await cookies();
+  const existing = jar.get(VISITOR_COOKIE)?.value;
+  if (existing && /^[a-f0-9]{32}$/.test(existing)) return existing;
+  const created = randomBytes(16).toString("hex");
+  jar.set(VISITOR_COOKIE, created, { ...cookieOptions(), maxAge: 60 * 60 * 24 * 30 });
+  return created;
 }
 
 export function cookieOptions() {

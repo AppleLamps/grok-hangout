@@ -1,6 +1,6 @@
 import { connection } from "next/server";
-import { isResponse, isSameSiteWrite, json, readJson, requireRoom } from "@/lib/http";
-import { insertMessage, pruneMessages, recentPostCount } from "@/lib/room";
+import { isResponse, isSameSiteWrite, json, readJson, requireRoom, visitorId } from "@/lib/http";
+import { claimRateSlot, insertMessage, pruneMessages, recentPostCount } from "@/lib/room";
 import { parseBody } from "@/lib/text";
 
 export async function POST(request: Request) {
@@ -20,10 +20,10 @@ export async function POST(request: Request) {
   const parsed = parseBody(text);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
-  const pace = await recentPostCount(session.sessionId, session.username);
-  if (pace.room >= 80) {
-    return json({ error: "The room is moving too fast. Try again in a moment." }, 429);
+  if (!(await claimRateSlot("post", await visitorId(), 30))) {
+    return json({ error: "Slow down a little." }, 429);
   }
+  const pace = await recentPostCount(session.sessionId, session.username);
   if (pace.mine >= 8 || (pace.lastAt && Date.now() - pace.lastAt < 1200)) {
     return json({ error: "Slow down a little." }, 429);
   }
