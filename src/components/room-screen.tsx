@@ -1169,8 +1169,6 @@ export function RoomScreen({
                           message.mine ? "flex flex-col items-end" : "grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5"
                         } leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
                           continued ? "py-0.5" : "mt-3 pt-1.5 pb-1 first:mt-0"
-                        } ${
-                          forMe ? "bg-signal/[0.08] shadow-[inset_2px_0_0_var(--signal)] hover:bg-signal/[0.11]" : ""
                         } ${flashId === message.id || active ? "bg-white/[0.07]" : ""}`}
                       >
                         {message.mine ? null : continued ? (
@@ -1249,7 +1247,11 @@ export function RoomScreen({
                             className={`w-fit max-w-full rounded-2xl px-3.5 py-2 break-words ${
                               message.mine
                                 ? `bg-signal/[0.16] text-foreground ${continued ? "" : "rounded-tr-md"}`
-                                : `bg-surface-raised ${continued ? "" : "rounded-tl-md"}`
+                                : `${continued ? "" : "rounded-tl-md"} ${
+                                  // A post that mentions you or answers you is marked on its bubble,
+                                  // so the mark stays the size of the post on a wide screen.
+                                  forMe ? "bg-signal/[0.09] ring-1 ring-signal/55 ring-inset" : "bg-surface-raised"
+                                }`
                             }`}
                           >
                             <MessageText text={message.body} me={username} />
