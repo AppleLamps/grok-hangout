@@ -39,7 +39,7 @@ import {
   useCopyLink,
 } from "@/lib/room-client";
 import { lengthOf } from "@/lib/text";
-import { REACTIONS, type FeedPayload, type JoinedName, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
+import { REACTIONS, type FeedPayload, type AllTime, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
 
 const UNDO_MS = 4000;
 const TYPING_EVERY_MS = 3000;
@@ -48,12 +48,16 @@ const REJOIN_MS = 2 * 60 * 1000;
 const STALE_MS = 5 * 60 * 1000;
 
 // Someone walking in or leaving, as this browser saw it happen.
+// One line in the log for everyone who came in, or went, at the same moment.
 type RoomEvent = {
   id: string;
   kind: "join" | "leave";
-  username: string;
+  usernames: string[];
   at: string;
 };
+
+// How many names a join or leave line spells out before "and N others".
+const NAMED_IN_EVENT = 3;
 
 type Row = { kind: "post"; message: RoomMessage } | { kind: "event"; event: RoomEvent };
 
@@ -89,7 +93,7 @@ export function RoomScreen({
 }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
-  const [joined, setJoined] = useState<{ total: number; recent: JoinedName[] }>({ total: 0, recent: [] });
+  const [joined, setJoined] = useState<AllTime>({ total: 0, since: null });
   const [typing, setTyping] = useState<string[]>([]);
   const [events, setEvents] = useState<RoomEvent[]>([]);
   const [hasEarlier, setHasEarlier] = useState(false);
@@ -118,7 +122,7 @@ export function RoomScreen({
   const content = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
-  const previousCount = useRef(0);
+  const previousNewest = useRef("");
   const leaving = useRef(false);
   const hiddenIds = useRef(new Set<number>());
   const pendingDeletes = useRef(new Map<number, number>());
@@ -170,34 +174,34 @@ export function RoomScreen({
       const before = roster.current;
       roster.current = next;
       if (!before) return;
-      const fresh: RoomEvent[] = [];
-      const back = new Set<string>();
-      for (const [key, name] of next) {
-        if (!before.has(key)) {
-          back.add(key);
-          fresh.push({ id: `${at}-join-${key}`, kind: "join", username: name, at });
-        }
-      }
-      for (const [key, name] of before) {
-        if (!next.has(key)) fresh.push({ id: `${at}-leave-${key}`, kind: "leave", username: name, at });
-      }
-      if (fresh.length === 0) return;
+      const joins: string[] = [];
+      const leaves: string[] = [];
+      for (const [key, name] of next) if (!before.has(key)) joins.push(name);
+      for (const [key, name] of before) if (!next.has(key)) leaves.push(name);
+      if (joins.length === 0 && leaves.length === 0) return;
+      const back = new Set(joins.map((name) => name.toLowerCase()));
       setEvents((current) => {
         // A background tab can drop out for a moment and come back. Take the
-        // "left" line away instead of logging a leave and a join each time.
+        // "left" away instead of logging a leave and a join each time.
         const recent = Date.parse(at) - REJOIN_MS;
-        const returned = new Set(
-          current
-            .filter(
-              (event) =>
-                event.kind === "leave" && back.has(event.username.toLowerCase()) && Date.parse(event.at) > recent,
-            )
-            .map((event) => event.username.toLowerCase()),
-        );
-        return [
-          ...current.filter((event) => !(event.kind === "leave" && returned.has(event.username.toLowerCase()))),
-          ...fresh.filter((event) => !(event.kind === "join" && returned.has(event.username.toLowerCase()))),
-        ].slice(-60);
+        const returned = new Set<string>();
+        const kept = current
+          .map((event) => {
+            if (event.kind !== "leave" || Date.parse(event.at) <= recent) return event;
+            const stayed = event.usernames.filter((name) => {
+              const key = name.toLowerCase();
+              if (!back.has(key)) return true;
+              returned.add(key);
+              return false;
+            });
+            return stayed.length === event.usernames.length ? event : { ...event, usernames: stayed };
+          })
+          .filter((event) => event.usernames.length > 0);
+        const fresh: RoomEvent[] = [];
+        const arrived = joins.filter((name) => !returned.has(name.toLowerCase()));
+        if (arrived.length > 0) fresh.push({ id: `${at}-join`, kind: "join", usernames: arrived, at });
+        if (leaves.length > 0) fresh.push({ id: `${at}-leave`, kind: "leave", usernames: leaves, at });
+        return [...kept, ...fresh].slice(-60);
       });
     }
 
@@ -223,9 +227,7 @@ export function RoomScreen({
         );
         setTyping((current) => (current.join() === data.typing.join() ? current : data.typing));
         setJoined((current) =>
-          current.total === data.joined.total &&
-          current.recent.map((entry) => entry.username + entry.at).join() ===
-            data.joined.recent.map((entry) => entry.username + entry.at).join()
+          current.total === data.joined.total && current.since === data.joined.since
             ? current
             : data.joined,
         );
@@ -310,20 +312,43 @@ export function RoomScreen({
   const rows: Row[] = [
     ...visible.map((message): Row => ({ kind: "post", message })),
     ...events
-      .filter((event) => !muted.has(event.username.toLowerCase()))
+      .map((event) => ({
+        ...event,
+        usernames: event.usernames.filter((name) => !muted.has(name.toLowerCase())),
+      }))
+      .filter((event) => event.usernames.length > 0)
       .map((event): Row => ({ kind: "event", event })),
-  ].sort((a, b) => {
-    const left = a.kind === "post" ? a.message.createdAt : a.event.at;
-    const right = b.kind === "post" ? b.message.createdAt : b.event.at;
-    return left.localeCompare(right);
-  });
+  ]
+    .sort((a, b) => {
+      const left = a.kind === "post" ? a.message.createdAt : a.event.at;
+      const right = b.kind === "post" ? b.message.createdAt : b.event.at;
+      return left.localeCompare(right);
+    })
+    // With nothing said in between, one line covers a run of arrivals or departures.
+    .reduce<Row[]>((merged, row) => {
+      const last = merged[merged.length - 1];
+      if (row.kind === "event" && last?.kind === "event" && last.event.kind === row.event.kind) {
+        const names = new Map(
+          [...last.event.usernames, ...row.event.usernames].map((name) => [name.toLowerCase(), name]),
+        );
+        merged[merged.length - 1] = {
+          kind: "event",
+          event: { ...last.event, usernames: [...names.values()], at: row.event.at },
+        };
+      } else {
+        merged.push(row);
+      }
+      return merged;
+    }, []);
 
   useLayoutEffect(() => {
     const element = scroller.current;
     oldestId.current = messages.find((message) => message.id > 0)?.id ?? null;
-    const count = messages.length + events.length;
-    const grew = count > previousCount.current;
-    previousCount.current = count;
+    // The newest post or log line changed. Counting rows would miss this once
+    // the room is busy: the post window and the log both stay at a fixed size.
+    const newest = `${messages[messages.length - 1]?.id ?? ""}|${events[events.length - 1]?.id ?? ""}`;
+    const grew = newest !== previousNewest.current;
+    previousNewest.current = newest;
     if (!element) return;
     if (keepFromBottom.current !== null) {
       // Earlier posts were added above: hold the reader's place.
@@ -751,7 +776,10 @@ export function RoomScreen({
               {live ? "live" : "reconnecting…"}
               {joined.total > 0 ? (
                 <span className="hidden tabular-nums sm:inline">
-                  · {joined.total} {joined.total === 1 ? "has" : "have"} joined
+                  <span aria-hidden="true" className="mr-1">
+                    ·
+                  </span>
+                  {joined.total.toLocaleString()} all-time
                 </span>
               ) : null}
             </p>
@@ -891,11 +919,15 @@ export function RoomScreen({
                         <span aria-hidden="true" className="flex justify-center">
                           <span className="size-1.5 rounded-full bg-border-strong" />
                         </span>
-                        <p className="min-w-0">
-                          <span className="font-medium" style={{ color: nameColor(event.username) }}>
-                            @{event.username}
-                          </span>{" "}
-                          {event.kind === "join" ? "walked in" : "left"}
+                        <p
+                          className="min-w-0"
+                          title={
+                            event.usernames.length > NAMED_IN_EVENT
+                              ? event.usernames.map((name) => `@${name}`).join(", ")
+                              : undefined
+                          }
+                        >
+                          <EventNames names={event.usernames} /> {event.kind === "join" ? "walked in" : "left"}
                           <time
                             dateTime={event.at}
                             className="ml-2 text-[12px] text-muted-foreground/75 tabular-nums"
@@ -1272,7 +1304,10 @@ export function RoomScreen({
         >
           <SheetHeader className="border-b border-border px-5 py-4 pr-12">
             <SheetTitle className="font-heading text-[20px] font-extrabold tracking-[-0.02em]">Here now</SheetTitle>
-            <SheetDescription>{online.length} in the room</SheetDescription>
+            <SheetDescription>
+              {online.length} in the room
+              {joined.total > 0 ? ` · ${joined.total.toLocaleString()} all-time` : ""}
+            </SheetDescription>
           </SheetHeader>
           {rail}
         </SheetContent>
@@ -1280,5 +1315,28 @@ export function RoomScreen({
 
       <LeaveDialog open={leaveOpen} onOpenChange={setLeaveOpen} onLeave={() => void leave()} />
     </div>
+  );
+}
+
+// "@a", "@a and @b", "@a, @b and @c", or "@a, @b, @c and 12 others".
+function EventNames({ names }: { names: string[] }) {
+  const shown = names.length > NAMED_IN_EVENT + 1 ? names.slice(0, NAMED_IN_EVENT) : names;
+  const others = names.length - shown.length;
+  return (
+    <>
+      {shown.map((name, index) => {
+        const last = index === shown.length - 1;
+        const joiner = last ? "" : !others && index === shown.length - 2 ? " and " : ", ";
+        return (
+          <span key={name}>
+            <span className="font-medium" style={{ color: nameColor(name) }}>
+              @{name}
+            </span>
+            {joiner}
+          </span>
+        );
+      })}
+      {others > 0 ? <span className="font-medium text-foreground/80"> and {others} others</span> : null}
+    </>
   );
 }

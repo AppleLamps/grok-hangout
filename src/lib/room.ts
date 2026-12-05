@@ -1,5 +1,5 @@
 import { sql } from "@/lib/db";
-import type { JoinedName, OnlineUser, Reaction, RoomMessage } from "@/lib/types";
+import type { AllTime, OnlineUser, Reaction, RoomMessage } from "@/lib/types";
 
 const HISTORY_LIMIT = 80;
 // How long a deleted post's id stays in the feed. The client drops its earlier
@@ -164,15 +164,12 @@ async function noteJoin(username: string) {
   );
 }
 
-async function readJoined() {
-  const rows = await sql<{ username: string; last_at: unknown; total: unknown }>(
-    `select username, last_at, count(*) over ()::int as total
-     from joined_names
-     order by last_at desc
-     limit 20`,
+async function readJoined(): Promise<AllTime> {
+  const rows = await sql<{ total: unknown; since: unknown }>(
+    "select count(*)::int as total, min(first_at) as since from joined_names",
   );
-  const recent = rows.map((row): JoinedName => ({ username: row.username, at: asIso(row.last_at) }));
-  return { total: asCount(rows[0]?.total), recent };
+  const total = asCount(rows[0]?.total);
+  return { total, since: total > 0 && rows[0]?.since ? asIso(rows[0].since) : null };
 }
 
 async function nameInUse(username: string) {

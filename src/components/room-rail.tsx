@@ -3,8 +3,8 @@
 import { Bell, BellOff, Check, Link2, LogOut } from "lucide-react";
 import { XMark } from "@/components/x-mark";
 import { nameAvatarStyle, nameColor, nameInitial } from "@/lib/name-color";
-import { clockTime, xIntentUrl, type Share } from "@/lib/room-client";
-import type { JoinedName, OnlineUser } from "@/lib/types";
+import { xIntentUrl, type Share } from "@/lib/room-client";
+import type { AllTime, OnlineUser } from "@/lib/types";
 
 const muteAction =
   "ml-auto inline-flex h-7 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none";
@@ -23,7 +23,7 @@ export function RoomRail({
   onLeave,
 }: {
   people: OnlineUser[];
-  joined: { total: number; recent: JoinedName[] };
+  joined: AllTime;
   muted: Set<string>;
   share: Share;
   alerts: boolean;
@@ -91,47 +91,6 @@ export function RoomRail({
           })}
         </ul>
 
-        {joined.total > 0 ? (
-          <div className="mt-5 px-2">
-            <h3 className="mb-1.5 flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
-              <span>Joined so far</span>
-              <span className="tabular-nums">{joined.total}</span>
-            </h3>
-            <ul className="space-y-0.5">
-              {joined.recent.map((entry) => {
-                const inRoom = here.has(entry.username.toLowerCase());
-                return (
-                  <li key={entry.username.toLowerCase()} className="flex min-h-8 items-center gap-2 py-0.5">
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 shrink-0 rounded-full ${inRoom ? "bg-signal" : "bg-border-strong"}`}
-                    />
-                    <span
-                      className={`min-w-0 truncate text-[13.5px] font-medium ${inRoom ? "" : "opacity-60"}`}
-                      style={{ color: nameColor(entry.username) }}
-                    >
-                      @{entry.username}
-                    </span>
-                    <span className="sr-only">{inRoom ? ", here now" : ", away"}</span>
-                    <time
-                      dateTime={entry.at}
-                      title={new Date(entry.at).toLocaleString()}
-                      className="ml-auto shrink-0 text-[12px] text-muted-foreground/75 tabular-nums"
-                    >
-                      {sameDay(entry.at) ? clockTime(entry.at) : shortDate(entry.at)}
-                    </time>
-                  </li>
-                );
-              })}
-            </ul>
-            {joined.total > joined.recent.length ? (
-              <p className="mt-1.5 text-[12px] text-muted-foreground/75">
-                and {joined.total - joined.recent.length} more before them
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
         {mutedAway.length > 0 ? (
           <div className="mt-5 px-2">
             <h3 className="mb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
@@ -157,6 +116,20 @@ export function RoomRail({
       </div>
 
       <div className="shrink-0 space-y-3 border-t border-border bg-background/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {joined.total > 0 ? (
+          <div className="flex items-baseline justify-between gap-3 rounded-lg border border-border bg-surface-raised/60 px-3 py-2.5">
+            <span className="text-[12.5px] leading-tight text-muted-foreground">
+              Joined all-time
+              {joined.since ? (
+                <span className="block text-[11.5px] text-muted-foreground/75">since {sinceDate(joined.since)}</span>
+              ) : null}
+            </span>
+            <span className="font-heading text-[22px] leading-none font-extrabold tabular-nums">
+              {joined.total.toLocaleString()}
+            </span>
+          </div>
+        ) : null}
+
         <p className="text-[12.5px] leading-[1.45] text-muted-foreground">
           One thread, open to anyone with the link. Your name is yours until you leave.
         </p>
@@ -230,10 +203,9 @@ export function RoomRail({
   );
 }
 
-function sameDay(iso: string) {
-  return new Date(iso).toDateString() === new Date().toDateString();
-}
 
-function shortDate(iso: string) {
-  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+function sinceDate(iso: string) {
+  const date = new Date(iso);
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString([], { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }) });
 }

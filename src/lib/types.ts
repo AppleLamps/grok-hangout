@@ -28,9 +28,9 @@ export type OnlineUser = {
   you: boolean;
 };
 
-export type JoinedName = {
-  username: string;
-  at: string;
+export type AllTime = {
+  total: number;
+  since: string | null;
 };
 
 export type FeedPayload = {
@@ -41,8 +41,8 @@ export type FeedPayload = {
   // The server's clock, and ids of posts deleted in the last few minutes.
   now: string;
   deleted: number[];
-  // How many names have ever walked in, and the latest few.
-  joined: { total: number; recent: JoinedName[] };
+  // How many different names have ever walked in, and since when.
+  joined: AllTime;
 };
 
 export type XPreview = {
