@@ -22,7 +22,13 @@ const schema = [
     last_seen timestamptz not null default now()
   )`,
   "create index if not exists sessions_last_seen_idx on sessions (last_seen desc)",
-  "create index if not exists sessions_username_idx on sessions (lower(username))",
+  // One holder per name; older copies of the table may still have duplicates.
+  `delete from sessions s
+   using sessions o
+   where lower(s.username) = lower(o.username)
+     and (o.last_seen > s.last_seen or (o.last_seen = s.last_seen and o.token_hash > s.token_hash))`,
+  "create unique index if not exists sessions_username_key on sessions (lower(username))",
+  "drop index if exists sessions_username_idx",
   `create table if not exists messages (
     id bigint generated always as identity primary key,
     token_hash text not null,

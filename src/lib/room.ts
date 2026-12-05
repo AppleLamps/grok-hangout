@@ -128,23 +128,23 @@ export async function enterRoom(sessionId: string, username: string) {
     [sessionId],
   );
   if (updated[0]) return "ok" as const;
-  const inserted = await sql<{ username: string }>(
+  // The name has one row. Take it if it is free, or if whoever held it has gone
+  // quiet; their session then has no row and gets "taken" when it comes back.
+  const claimed = await sql<{ token_hash: string }>(
     `insert into sessions (token_hash, username)
-     select $1, $2
-     where not exists (
-       select 1 from sessions
-       where token_hash = $1
-     )
-     and not exists (
-       select 1 from sessions
-       where lower(username) = lower($2)
-         and last_seen > now() - interval '35 seconds'
-     )
-     on conflict (token_hash) do nothing
-     returning username`,
+     values ($1, $2)
+     on conflict ((lower(username))) do update
+       set token_hash = excluded.token_hash,
+           username = excluded.username,
+           created_at = now(),
+           last_seen = now(),
+           typing_at = null
+       where sessions.last_seen <= now() - interval '35 seconds'
+     returning token_hash`,
     [sessionId, username],
   );
-  if (inserted[0]) return "ok" as const;
+  if (claimed[0]?.token_hash === sessionId) return "ok" as const;
+  // Another request from this same session may have just claimed it.
   const mine = await sql<{ token_hash: string }>(
     "select token_hash from sessions where token_hash = $1",
     [sessionId],

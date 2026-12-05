@@ -21,3 +21,4 @@ Locally, the room keeps messages in an in-memory database, so a restart clears t
 - One person per name while they are here.
 - You can delete your own posts.
 - The room slows people down if posts come in too fast.
+- Limits count per browser and per network address, so clearing cookies does not reset them. The address comes from the hosting proxy (`x-vercel-forwarded-for`, `x-real-ip`, or the last `x-forwarded-for` entry); run the app behind a proxy that sets one of these.

@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { cookies } from "next/headers";
-import { enterRoom } from "@/lib/room";
+import { cookies, headers } from "next/headers";
+import { claimRateSlot, enterRoom } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export const SESSION_COOKIE = "hangout_session";
@@ -78,6 +78,46 @@ export async function visitorId() {
   const created = randomBytes(16).toString("hex");
   jar.set(VISITOR_COOKIE, created, { ...cookieOptions(), maxAge: 60 * 60 * 24 * 30 });
   return created;
+}
+
+// The address the request came from, as the hosting proxy reports it. A client
+// can drop its cookies at will but not its address, so limits count both.
+// IPv6 addresses are grouped by their /64, which one household usually holds.
+export async function networkId() {
+  const list = await headers();
+  const forwarded = list.get("x-forwarded-for")?.split(",") ?? [];
+  const raw =
+    list.get("x-vercel-forwarded-for")?.split(",")[0] ??
+    list.get("x-real-ip") ??
+    // Each proxy appends the address it saw, so the last entry is the one a
+    // client cannot write for itself.
+    forwarded[forwarded.length - 1] ??
+    "";
+  return networkPrefix(raw.trim().toLowerCase().slice(0, 64));
+}
+
+export function networkPrefix(address: string) {
+  const v4 = address.match(/^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/);
+  if (v4) return v4[1];
+  const plain = address.replace(/^\[([^\]]*)\](?::\d+)?$/, "$1");
+  if (!/^[0-9a-f:]+$/.test(plain) || !plain.includes(":")) return plain || "unknown";
+  const [head, tail] = plain.split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const fill = tail === undefined ? [] : Array(Math.max(0, 8 - front.length - back.length)).fill("0");
+  return `${[...front, ...fill, ...back]
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
+type RateKind = Parameters<typeof claimRateSlot>[0];
+
+// One person gets `perVisitor` tries a minute; everyone behind one address
+// together gets `perNetwork`, so clearing cookies doesn't reset the count.
+export async function claimLimit(kind: RateKind, perVisitor: number, perNetwork: number) {
+  if (!(await claimRateSlot(kind, `net:${await networkId()}`, perNetwork))) return false;
+  return claimRateSlot(kind, await visitorId(), perVisitor);
 }
 
 export function cookieOptions() {
