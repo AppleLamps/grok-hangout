@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
-import { ArrowDown, Check, Link2, LogOut } from "lucide-react";
+import { ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -29,57 +29,77 @@ async function errorFrom(response: Response) {
   return "Something went wrong. Try again.";
 }
 
-function PeopleList({
+type Share = { copied: boolean; copy: () => Promise<void> };
+
+const textAction =
+  "inline-flex min-h-11 items-center rounded-sm text-[15px] leading-5 text-[#1d9bf0] underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none";
+
+// Who is here, how to bring more people in, and the way out. The desktop rail
+// and the phone sheet both show this.
+function RoomRail({
   people,
+  share,
   onMention,
+  onLeave,
 }: {
   people: OnlineUser[];
+  share: Share;
   onMention: (username: string) => void;
+  onLeave: () => void;
 }) {
-  if (people.length === 0) {
-    return <p className="px-4 py-3 text-[15px] text-[#71767b]">Just you right now.</p>;
-  }
   return (
-    <ul>
-      {people.map((person, index) => (
-        <li key={`${person.username}-${index}`}>
-          {person.you ? (
-            <div className="flex items-center gap-3 px-4 py-3">
-              <Avatar name={person.username} size={40} />
-              <div className="min-w-0">
-                <p className="truncate text-[15px] font-bold">@{person.username}</p>
-                <p className="text-[13px] text-[#71767b]">You</p>
+    <>
+      <ul>
+        {people.map((person, index) => (
+          <li key={`${person.username}-${index}`}>
+            {person.you ? (
+              <div className="flex min-h-[60px] items-center gap-3 px-4 py-2">
+                <Avatar name={person.username} size={40} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15px] leading-5 font-bold">@{person.username}</p>
+                  <p className="text-[13px] leading-4 text-[#71767b]">You</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onLeave}
+                  className="-mr-2 h-11 shrink-0 rounded-full px-3 text-[14px] font-bold text-[#71767b] transition-colors hover:bg-[#f4212e]/10 hover:text-[#f4212e] focus-visible:ring-2 focus-visible:ring-[#1d9bf0] focus-visible:outline-none"
+                >
+                  Leave
+                </button>
               </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onMention(person.username)}
-              title={`Mention @${person.username}`}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] focus-visible:bg-white/[0.06] focus-visible:outline-none"
-            >
-              <Avatar name={person.username} size={40} />
-              <span className="min-w-0 truncate text-[15px] font-bold">@{person.username}</span>
-              <span className="sr-only">, mention in your post</span>
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function RoomNotes() {
-  return (
-    <section className="mt-4 rounded-2xl border border-[#2f3336] bg-[#16181c] p-4">
-      <h2 className="text-[20px] font-extrabold tracking-tight">The room</h2>
-      <p className="mt-2 text-[15px] leading-5">
-        One thread, shared by everyone with the link. Your name stays while you&apos;re here.
-      </p>
-      <p className="mt-3 text-[13px] leading-5 text-[#71767b]">
-        Posts are visible to anyone in the room. Don&apos;t share anything you wouldn&apos;t post.
-      </p>
-    </section>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onMention(person.username)}
+                title={`Mention @${person.username}`}
+                className="flex min-h-[60px] w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-white/[0.03] focus-visible:bg-white/[0.06] focus-visible:outline-none"
+              >
+                <Avatar name={person.username} size={40} />
+                <span className="min-w-0 truncate text-[15px] font-bold">@{person.username}</span>
+                <span className="sr-only">, mention in your post</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 border-t border-[#2f3336] px-4 pt-4">
+        <p className="text-[15px] leading-5 text-[#71767b]">
+          One thread, open to anyone with the link. Your name is yours until you leave.
+        </p>
+        <p className="mt-1 flex flex-wrap gap-x-5">
+          <button type="button" onClick={() => void share.copy()} className={textAction}>
+            {share.copied ? "Link copied" : "Copy invite link"}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
+            className={textAction}
+          >
+            Share on X
+          </button>
+        </p>
+      </div>
+    </>
   );
 }
 
@@ -535,77 +555,28 @@ export function RoomScreen({
   const canPost = !sending && draft.trim().length > 0 && remaining >= 0;
 
   return (
-    <div className="mx-auto grid h-dvh w-full max-w-[1260px] grid-cols-1 bg-black text-[#e7e9ea] sm:grid-cols-[72px_minmax(0,1fr)] lg:grid-cols-[72px_minmax(0,600px)_minmax(260px,1fr)] xl:grid-cols-[240px_600px_350px]">
-      <nav className="hidden h-dvh flex-col px-2 py-1 sm:flex xl:px-3">
-        <div className="flex h-[53px] items-center justify-center xl:justify-start xl:px-3">
-          <XMark className="size-7" />
-        </div>
-        <button
-          type="button"
-          onClick={() => void share.copy()}
-          title="Copy the room link"
-          className="flex w-fit items-center gap-4 self-center rounded-full px-3 py-3 text-xl transition-colors hover:bg-[#181818] focus-visible:ring-2 focus-visible:ring-[#1d9bf0] focus-visible:outline-none xl:self-start xl:pr-6"
-        >
-          {share.copied ? <Check className="size-6 text-[#00ba7c]" /> : <Link2 className="size-6" />}
-          <span className="hidden xl:inline">{share.copied ? "Copied" : "Invite people"}</span>
-          <span className="sr-only xl:hidden">{share.copied ? "Link copied" : "Copy the room link"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
-          title="Post the room link on X"
-          className="flex w-fit items-center gap-4 self-center rounded-full px-3 py-3 text-xl transition-colors hover:bg-[#181818] focus-visible:ring-2 focus-visible:ring-[#1d9bf0] focus-visible:outline-none xl:self-start xl:pr-6"
-        >
-          <XMark className="size-6" />
-          <span className="hidden xl:inline">Post to X</span>
-          <span className="sr-only xl:hidden">Post the room link on X</span>
-        </button>
-        <div className="mt-auto mb-3 flex flex-col items-center gap-1 xl:items-stretch">
-          <div className="flex items-center gap-3 rounded-full p-1.5 xl:px-3 xl:py-2" title={`You are @${username}`}>
-            <Avatar name={username} />
-            <div className="hidden min-w-0 xl:block">
-              <p className="truncate text-[15px] leading-5 font-bold">@{username}</p>
-              <p className="text-[13px] leading-4 text-[#71767b]">That&apos;s you</p>
+    <div className="mx-auto grid h-dvh w-full max-w-[600px] grid-cols-1 bg-black text-[#e7e9ea] lg:max-w-[950px] lg:grid-cols-[600px_minmax(0,1fr)]">
+      <main className="relative flex h-dvh min-w-0 flex-col sm:border-x sm:border-[#2f3336]">
+        <header className="z-20 flex h-[53px] shrink-0 items-center justify-between gap-3 border-b border-[#2f3336] px-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <XMark className="size-6 shrink-0" />
+            <div className="min-w-0">
+              <h1 className="text-[17px] leading-5 font-extrabold tracking-tight sm:text-[20px] sm:leading-6">
+                The Hangout
+              </h1>
+              <p className="truncate text-[13px] leading-4 text-[#71767b]">
+                {live ? "Open room" : "Reconnecting…"}
+              </p>
             </div>
           </div>
           <Button
             type="button"
             variant="ghost"
-            onClick={() => setLeaveOpen(true)}
-            className="h-11 rounded-full px-3 text-[15px] font-bold text-[#71767b] hover:bg-[#f4212e]/10 hover:text-[#f4212e] xl:justify-start xl:px-4"
+            onClick={() => setPeopleOpen(true)}
+            className="-mr-2 h-11 shrink-0 rounded-full px-3 text-[14px] font-bold text-[#e7e9ea] hover:bg-[#181818] lg:hidden"
           >
-            <LogOut className="size-5 xl:mr-1" />
-            <span className="hidden xl:inline">Leave</span>
-            <span className="sr-only xl:hidden">Leave</span>
+            {online.length} here
           </Button>
-        </div>
-      </nav>
-
-      <main className="relative flex h-dvh min-w-0 flex-col sm:border-x sm:border-[#2f3336]">
-        <header className="z-20 flex h-16 shrink-0 items-center justify-between border-b border-[#2f3336] bg-black/75 px-4 backdrop-blur-md">
-          <div className="flex items-center gap-3">
-            <XMark className="size-6 sm:hidden" />
-            <div>
-              <h1 className="text-[20px] leading-6 font-extrabold tracking-tight">The Hangout</h1>
-              <p className="flex items-center gap-1.5 text-[13px] leading-4 text-[#71767b]">
-                <span
-                  className={`size-1.5 rounded-full ${live ? "bg-[#1d9bf0] shadow-[0_0_10px_#1d9bf0]" : "bg-[#71767b]"}`}
-                />
-                {live ? "Live" : "Reconnecting"}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setPeopleOpen(true)}
-              className="h-9 rounded-full px-3 text-[14px] font-bold text-[#e7e9ea] hover:bg-[#181818] lg:hidden"
-            >
-              <span className="mr-2 inline-block size-2 rounded-full bg-[#1d9bf0]" />
-              {online.length} here
-            </Button>
-          </div>
         </header>
 
         {feedError ? (
@@ -616,7 +587,7 @@ export function RoomScreen({
 
         <div ref={scroller} onScroll={onScroll} className="room-scroll min-h-0 flex-1 overflow-y-auto">
           {!ready ? (
-            <div aria-hidden="true">
+            <div aria-hidden="true" className="pt-2">
               {Array.from({ length: 4 }, (_, index) => (
                 <div key={index} className="flex gap-3 px-4 py-3">
                   <div className="size-10 animate-pulse rounded-full bg-[#16181c]" />
@@ -628,35 +599,30 @@ export function RoomScreen({
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="flex min-h-full flex-col">
-              {messages.length > 0 ? (
-                <p className="flex items-center gap-2 border-b border-[#2f3336] px-4 py-2.5 text-[13px] text-[#71767b]">
-                  <span className="size-1.5 shrink-0 rounded-full bg-[#1d9bf0]" />
-                  <span>
-                    <span className="font-bold tracking-[0.12em] text-[#1d9bf0]">OPEN THREAD</span>
-                    {" · "}Everyone with the link can read this.
-                  </span>
+          ) : messages.length === 0 ? (
+            <div className="flex min-h-full items-center px-8 py-10">
+              <div className="mx-auto w-full max-w-[340px]">
+                <h2 className="text-[31px] leading-9 font-extrabold tracking-[-0.02em]">
+                  {online.length > 1 ? "Nobody's posted yet." : "It's just you in here."}
+                </h2>
+                <p className="mt-2 text-[15px] leading-5 text-[#71767b]">
+                  {online.length > 1
+                    ? `${online.length} people are here and the thread is empty. Say hello.`
+                    : "Post something to get it going, or send the link to someone."}
                 </p>
-              ) : (
-              <div className="px-4 pt-5">
-                <div className="overflow-hidden rounded-2xl border border-[#2f3336] bg-[linear-gradient(165deg,rgba(29,155,240,0.28),#16181c_58%)] px-5 py-5">
-                  <p className="flex items-center gap-2 text-[13px] font-bold tracking-[0.16em] text-[#1d9bf0]">
-                    <span className="size-2 rounded-full bg-[#1d9bf0] shadow-[0_0_12px_#1d9bf0]" />
-                    OPEN THREAD
-                  </p>
-                  <h2 className="mt-3 max-w-[18rem] text-[30px] leading-[1.1] font-extrabold tracking-[-0.04em]">
-                    The room is quiet.
-                  </h2>
-                  <p className="mt-2 text-[15px] leading-5 text-[#c4c8cb]">
-                    {online.length === 1 ? "Just you so far." : `${online.length} people in here.`}{" "}
-                    The first post sets the tone.
-                  </p>
-                </div>
+                {online.length > 1 ? null : (
+                  <Button
+                    type="button"
+                    onClick={() => void share.copy()}
+                    className="mt-7 h-11 rounded-full bg-[#1d9bf0] px-6 text-[15px] font-bold text-white hover:bg-[#1a8cd8]"
+                  >
+                    {share.copied ? "Link copied" : "Copy invite link"}
+                  </Button>
+                )}
               </div>
-              )}
-              {messages.length === 0 ? <div className="flex-1" /> : null}
-            <ol className="mt-2 list-none pb-2">
+            </div>
+          ) : (
+            <ol className="list-none py-2">
               {messages.map((message, index) => {
                 const previous = messages[index - 1];
                 const gap = previous ? Date.parse(message.createdAt) - Date.parse(previous.createdAt) : Number.POSITIVE_INFINITY;
@@ -669,7 +635,7 @@ export function RoomScreen({
                 return (
                   <li
                     key={message.id}
-                    className={`group mx-2 rounded-xl px-2 transition-colors hover:bg-white/[0.04] ${continued ? "pb-1.5" : "py-2.5"} ${message.mine ? "bg-[#1d9bf0]/[0.06]" : ""} ${forMe ? "bg-[#ffd400]/[0.07] shadow-[inset_3px_0_0_#ffd400]" : ""}`}
+                    className={`group px-4 transition-colors hover:bg-white/[0.03] ${continued ? "pb-1.5" : "pt-2.5 pb-1.5"} ${forMe ? "bg-[#ffd400]/[0.07] shadow-[inset_3px_0_0_#ffd400]" : ""}`}
                   >
                     <div className="flex gap-3">
                       {continued ? (
@@ -750,7 +716,6 @@ export function RoomScreen({
                 </li>
               ) : null}
             </ol>
-            </div>
           )}
         </div>
 
@@ -774,7 +739,7 @@ export function RoomScreen({
             event.preventDefault();
             void post();
           }}
-          className="mx-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0 rounded-2xl border border-[#2f3336] bg-[#16181c] px-3 py-2 sm:px-4 sm:pt-3 sm:pb-3 shadow-[0_-20px_60px_rgba(0,0,0,0.45)] focus-within:border-[#1d9bf0]"
+          className="shrink-0 border-t border-[#2f3336] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] transition-colors focus-within:border-[#1d9bf0] sm:pt-3 sm:pb-3"
         >
           <div className="flex items-end gap-3 sm:items-start">
             <span className="hidden sm:contents">
@@ -795,7 +760,7 @@ export function RoomScreen({
               placeholder="What's happening?"
               rows={1}
               maxLength={2000}
-              className="max-h-40 min-h-10 resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[17px] leading-6 shadow-none placeholder:text-[#71767b] focus-visible:ring-0 sm:min-h-[52px] sm:text-[20px] md:text-[20px] dark:bg-transparent!"
+              className="max-h-40 min-h-10 resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[17px] leading-6 shadow-none placeholder:text-[#71767b] focus-visible:ring-0 sm:text-[20px] md:text-[20px] dark:bg-transparent!"
             />
             <Button
               type="submit"
@@ -806,13 +771,15 @@ export function RoomScreen({
             </Button>
           </div>
           {postError ? (
-            <p role="alert" className="px-1 pt-1 text-[13px] leading-5 text-[#f4212e]">
+            <p role="alert" className="pt-1 text-[13px] leading-5 text-[#f4212e] sm:pl-[52px]">
               {postError}
             </p>
           ) : null}
-          <div className={`mt-1 items-center justify-end gap-3 sm:flex ${draft.length > 0 ? "flex" : "hidden"}`}>
+          <div
+            className={`mt-1 items-center justify-end gap-3 sm:flex sm:pl-[52px] ${draft.length > 0 ? "flex" : "hidden"}`}
+          >
             <p className="mr-auto hidden text-[13px] text-[#71767b] md:block">
-              Enter to post · Shift+Enter for a new line
+              Enter to post, Shift+Enter for a new line
             </p>
             {draft.length > 0 ? (
               <span className="text-[13px] tabular-nums" style={{ color: countColor }}>
@@ -833,59 +800,27 @@ export function RoomScreen({
         </p>
       </main>
 
-      <aside className="room-scroll hidden h-dvh overflow-y-auto px-4 lg:block xl:px-6">
-        <section className="mt-3 rounded-2xl border border-[#2f3336] bg-[#16181c]">
-          <h2 className="flex items-center justify-between px-4 py-3 text-[20px] font-extrabold tracking-tight">
-            Here now
-            <span className="rounded-full bg-[#1d9bf0]/15 px-2 py-0.5 text-[13px] font-bold text-[#1d9bf0]">
-              {online.length}
-            </span>
-          </h2>
-          <PeopleList people={online} onMention={mention} />
-        </section>
-        <RoomNotes />
+      <aside className="room-scroll hidden h-dvh overflow-y-auto pb-6 pl-4 lg:block">
+        <h2 className="flex h-[53px] items-center gap-2 px-4 text-[20px] font-extrabold tracking-tight">
+          Here now
+          <span className="text-[15px] font-normal tracking-normal text-[#71767b] tabular-nums">
+            {online.length}
+          </span>
+        </h2>
+        <RoomRail people={online} share={share} onMention={mention} onLeave={() => setLeaveOpen(true)} />
       </aside>
 
       <Sheet open={peopleOpen} onOpenChange={setPeopleOpen}>
         <SheetContent
           side="right"
-          className="w-full border-[#2f3336] bg-[#000000]! text-[#e7e9ea] opacity-100! sm:max-w-sm"
+          className="w-full gap-0 border-[#2f3336] bg-[#000000]! text-[#e7e9ea] opacity-100! sm:max-w-sm"
         >
-          <SheetHeader className="pr-10">
-            <SheetTitle className="text-[20px] font-extrabold">Here now</SheetTitle>
-            <SheetDescription>{online.length} in the room</SheetDescription>
+          <SheetHeader className="pr-12">
+            <SheetTitle className="text-[20px] font-extrabold tracking-tight">Here now</SheetTitle>
+            <SheetDescription className="text-[#71767b]">{online.length} in the room</SheetDescription>
           </SheetHeader>
-          <PeopleList people={online} onMention={mention} />
-          <div className="px-4">
-            <RoomNotes />
-          </div>
-          <div className="mt-auto flex flex-col gap-3 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            <Button
-              type="button"
-              onClick={() => void share.copy()}
-              className="h-11 w-full rounded-full bg-[#e7e9ea] text-[15px] font-bold text-[#0f1419] hover:bg-[#d7dbdc]"
-            >
-              {share.copied ? <Check className="mr-1 size-4" /> : <Link2 className="mr-1 size-4" />}
-              {share.copied ? "Link copied" : "Invite people"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
-              className="h-11 w-full rounded-full border border-[#536471] text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818]"
-            >
-              <XMark className="mr-1 size-4" />
-              Post to X
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setLeaveOpen(true)}
-              className="h-11 w-full rounded-full border border-[#536471] text-[15px] font-bold text-[#f4212e] hover:bg-[#f4212e]/10 hover:text-[#f4212e]"
-            >
-              <LogOut className="mr-1 size-4" />
-              Leave the room
-            </Button>
+          <div className="room-scroll min-h-0 flex-1 overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <RoomRail people={online} share={share} onMention={mention} onLeave={() => setLeaveOpen(true)} />
           </div>
         </SheetContent>
       </Sheet>

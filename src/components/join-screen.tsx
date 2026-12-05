@@ -40,7 +40,7 @@ export function JoinScreen({
   const badChars = /[^A-Za-z0-9_]/.test(name);
   const hint = badChars
     ? "Only letters, numbers, and underscores."
-    : "Letters, numbers, and underscores. It isn't checked against X.";
+    : "Letters, numbers, and underscores. Not checked against X.";
   const invalid = Boolean(error) || badChars;
 
   async function join(event: FormEvent) {
@@ -75,11 +75,10 @@ export function JoinScreen({
 
   return (
     <main className="flex min-h-dvh items-center justify-center px-6 py-10 text-[#e7e9ea]">
-      <div className="w-full max-w-[460px] rounded-3xl border border-[#2f3336] bg-[#000000]/80 px-6 py-8 shadow-[0_0_80px_rgba(29,155,240,0.12)] sm:px-8">
-        <XMark className="size-11" />
-        <p className="mt-8 text-[13px] font-bold tracking-[0.16em] text-[#71767b]">LIVE ROOM</p>
-        <h1 className="mt-2 text-[42px] leading-none font-extrabold tracking-[-0.04em]">The Hangout</h1>
-        <p className="mt-4 text-[17px] leading-6 text-[#71767b]">
+      <div className="w-full max-w-[380px]">
+        <XMark className="size-9" />
+        <h1 className="mt-10 text-[40px] leading-[1.1] font-extrabold tracking-[-0.03em]">The Hangout</h1>
+        <p className="mt-3 text-[17px] leading-6 text-[#71767b]">
           A room for people from X. No account, no follow list. Pick a name and you&apos;re in.
         </p>
         <form onSubmit={join} className="mt-8">
