@@ -1,14 +1,11 @@
 import { connection } from "next/server";
-import { allow, isResponse, json, requireRoom } from "@/lib/http";
+import { isResponse, json, requireRoom } from "@/lib/http";
 import { readFeed } from "@/lib/room";
 
 export async function GET(request: Request) {
   await connection();
   const session = await requireRoom();
   if (isResponse(session)) return session;
-  if (!allow(`feed:${session.sessionId}`, 240, 60_000)) {
-    return json({ error: "Slow down a little." }, 429);
-  }
 
   const url = new URL(request.url);
   const snapshot = url.searchParams.get("snapshot") === "1";

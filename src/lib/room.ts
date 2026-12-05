@@ -53,6 +53,8 @@ export async function pruneSessions() {
        offset 3000
      )`,
   );
+  await sql("delete from revoked_sessions where revoked_at < now() - interval '8 days'");
+  await sql("delete from rate_events where created_at < now() - interval '1 day'");
 }
 
 export async function pruneMessages() {
@@ -69,11 +71,39 @@ export async function pruneMessages() {
 
 let lastPrune = 0;
 
+export async function claimJoinSlot() {
+  const rows = await sql(
+    `with recent as (
+       select count(*)::int as n
+       from rate_events
+       where kind = 'join' and created_at > now() - interval '60 seconds'
+     )
+     insert into rate_events (kind)
+     select 'join' from recent where n < 30
+     returning 1`,
+  );
+  return rows.length > 0;
+}
+
+export async function isRevoked(sessionId: string) {
+  const rows = await sql("select 1 from revoked_sessions where session_id = $1", [sessionId]);
+  return Boolean(rows[0]);
+}
+
+export async function revokeSession(sessionId: string) {
+  await sql(
+    "insert into revoked_sessions (session_id) values ($1) on conflict (session_id) do nothing",
+    [sessionId],
+  );
+  await sql("delete from sessions where token_hash = $1", [sessionId]);
+}
+
 export async function enterRoom(sessionId: string, username: string) {
   if (Date.now() - lastPrune > 30_000) {
     lastPrune = Date.now();
     await pruneSessions();
   }
+  if (await isRevoked(sessionId)) return "revoked" as const;
   const updated = await sql<{ username: string }>(
     "update sessions set last_seen = now() where token_hash = $1 returning username",
     [sessionId],
@@ -101,10 +131,6 @@ export async function enterRoom(sessionId: string, username: string) {
     [sessionId],
   );
   return mine[0] ? ("ok" as const) : ("taken" as const);
-}
-
-export async function deleteSession(tokenHash: string) {
-  await sql("delete from sessions where token_hash = $1", [tokenHash]);
 }
 
 export async function readFeed(tokenHash: string, after: number, snapshot: boolean) {
@@ -149,15 +175,15 @@ export async function readFeed(tokenHash: string, after: number, snapshot: boole
   };
 }
 
-export async function recentPostCount(tokenHash: string) {
+export async function recentPostCount(sessionId: string, username: string) {
   const rows = await sql<{ mine: unknown; room: unknown; last_at: unknown }>(
     `select
-       count(*) filter (where token_hash = $1)::int as mine,
+       count(*) filter (where token_hash = $1 or lower(username) = lower($2))::int as mine,
        count(*)::int as room,
-       max(created_at) filter (where token_hash = $1) as last_at
+       max(created_at) filter (where token_hash = $1 or lower(username) = lower($2)) as last_at
      from messages
      where created_at > now() - interval '60 seconds'`,
-    [tokenHash],
+    [sessionId, username],
   );
   const row = rows[0];
   const lastAt = row?.last_at ? Date.parse(asIso(row.last_at)) : 0;

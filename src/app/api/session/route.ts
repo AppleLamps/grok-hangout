@@ -2,8 +2,6 @@ import { connection } from "next/server";
 import { cookies } from "next/headers";
 import {
   SESSION_COOKIE,
-  allow,
-  clientKey,
   cookieOptions,
   isSameSiteWrite,
   issueSession,
@@ -12,14 +10,17 @@ import {
   readJson,
   requireCaller,
 } from "@/lib/http";
-import { deleteSession } from "@/lib/room";
+import { claimJoinSlot, isRevoked, revokeSession } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export async function GET() {
   await connection();
   const jar = await cookies();
   const caller = await readCaller(jar.get(SESSION_COOKIE)?.value);
-  if (!caller) return json({ username: null });
+  if (!caller || (await isRevoked(caller.sessionId))) {
+    if (caller) jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+    return json({ username: null });
+  }
   return json({ username: caller.username });
 }
 
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
   if (!isSameSiteWrite(request)) {
     return json({ error: "That request came from somewhere else." }, 403);
   }
-  if (!allow(`join:${clientKey(request)}`, 8, 60_000)) {
+  if (!(await claimJoinSlot())) {
     return json({ error: "Too many tries. Wait a minute." }, 429);
   }
 
@@ -52,7 +53,7 @@ export async function DELETE(request: Request) {
     return json({ error: "That request came from somewhere else." }, 403);
   }
   const caller = await requireCaller();
-  if (!(caller instanceof Response)) await deleteSession(caller.sessionId);
+  if (!(caller instanceof Response)) await revokeSession(caller.sessionId);
   const jar = await cookies();
   jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
   return json({ ok: true });

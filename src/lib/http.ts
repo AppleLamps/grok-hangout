@@ -1,12 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { sql } from "@/lib/db";
 import { enterRoom } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export const SESSION_COOKIE = "hangout_session";
-
-const hits = new Map<string, number[]>();
 
 export function json(data: unknown, status = 200) {
   return Response.json(data, {
@@ -20,37 +17,17 @@ export type Caller = {
   username: string;
 };
 
-const localKey = globalThis as unknown as { hangoutKey?: Promise<string> };
+const localKey = globalThis as unknown as { hangoutKey?: string };
 
-async function signingKey() {
+function signingKey() {
   const dedicated = process.env.SESSION_SECRET?.trim();
-  if (dedicated) return dedicated;
-  if (!localKey.hangoutKey) {
-    localKey.hangoutKey = loadSigningKey().catch((error: unknown) => {
-      localKey.hangoutKey = undefined;
-      throw error;
-    });
-  }
+  if (dedicated && dedicated.length >= 16) return dedicated;
+  localKey.hangoutKey ??= randomBytes(32).toString("hex");
   return localKey.hangoutKey;
 }
 
-async function loadSigningKey() {
-  if (!process.env.DATABASE_URL?.trim()) return randomBytes(32).toString("hex");
-  const created = randomBytes(32).toString("hex");
-  await sql(
-    "insert into app_settings (name, value) values ($1, $2) on conflict (name) do nothing",
-    ["session_key", created],
-  );
-  const rows = await sql<{ value: string }>("select value from app_settings where name = $1", [
-    "session_key",
-  ]);
-  const stored = rows[0]?.value;
-  if (!stored || stored.length < 32) throw new Error("session key missing");
-  return stored;
-}
-
-async function sign(payload: string) {
-  return createHmac("sha256", await signingKey()).update(payload).digest("base64url");
+function sign(payload: string) {
+  return createHmac("sha256", signingKey()).update(payload).digest("base64url");
 }
 
 export async function issueSession(username: string) {
@@ -61,7 +38,7 @@ export async function issueSession(username: string) {
       t: Date.now(),
     }),
   ).toString("base64url");
-  return `${payload}.${await sign(payload)}`;
+  return `${payload}.${sign(payload)}`;
 }
 
 export async function readCaller(value: string | undefined): Promise<Caller | null> {
@@ -70,7 +47,7 @@ export async function readCaller(value: string | undefined): Promise<Caller | nu
   if (dot <= 0) return null;
   const payload = value.slice(0, dot);
   const mac = value.slice(dot + 1);
-  const expected = await sign(payload);
+  const expected = sign(payload);
   const left = Buffer.from(mac);
   const right = Buffer.from(expected);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
@@ -121,30 +98,6 @@ export function isSameSiteWrite(request: Request) {
   return hosts.includes(originHost);
 }
 
-export function clientKey(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const hops = forwarded?.split(",").map((part) => part.trim()).filter(Boolean) ?? [];
-  // The nearest proxy appends the address it saw. Earlier hops are whatever the visitor sent.
-  const ip = hops.at(-1) || "local";
-  return ip.slice(0, 80);
-}
-
-export function allow(key: string, limit: number, windowMs: number) {
-  const now = Date.now();
-  const recent = (hits.get(key) ?? []).filter((stamp) => now - stamp < windowMs);
-  if (recent.length >= limit) {
-    hits.set(key, recent);
-    return false;
-  }
-  recent.push(now);
-  hits.set(key, recent);
-  if (hits.size > 4000) {
-    const oldest = hits.keys().next().value;
-    if (oldest) hits.delete(oldest);
-  }
-  return true;
-}
-
 export async function requireCaller(): Promise<Caller | Response> {
   const jar = await cookies();
   const caller = await readCaller(jar.get(SESSION_COOKIE)?.value);
@@ -156,6 +109,11 @@ export async function requireRoom(): Promise<Caller | Response> {
   const caller = await requireCaller();
   if (caller instanceof Response) return caller;
   const entry = await enterRoom(caller.sessionId, caller.username);
+  if (entry === "revoked") {
+    const jar = await cookies();
+    jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+    return json({ error: "Pick a name to join the room." }, 401);
+  }
   if (entry === "taken") {
     const jar = await cookies();
     jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
