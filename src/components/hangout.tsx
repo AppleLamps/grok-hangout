@@ -11,6 +11,7 @@ export function Hangout() {
   const [phase, setPhase] = useState<Phase>("checking");
   const [username, setUsername] = useState("");
   const [notice, setNotice] = useState("");
+  const [here, setHere] = useState<number | null>(null);
 
   useEffect(() => {
     let cancel = false;
@@ -22,9 +23,10 @@ export function Hangout() {
           setPhase("join");
           return;
         }
-        const data = (await response.json()) as { username?: string; error?: string };
+        const data = (await response.json()) as { username?: string; error?: string; here?: number };
         if (!data.username) {
           if (data.error) setNotice(data.error);
+          if (typeof data.here === "number") setHere(data.here);
           setPhase("join");
           return;
         }
@@ -61,6 +63,7 @@ export function Hangout() {
     return (
       <JoinScreen
         notice={notice}
+        here={here}
         onJoined={(name) => {
           setNotice("");
           setUsername(name);

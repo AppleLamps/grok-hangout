@@ -80,7 +80,7 @@ export function MessageText({ text, me }: { text: string; me?: string }) {
           href={href}
           target="_blank"
           rel="noreferrer noopener"
-          className="underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
+          className="break-all underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
         >
           {href}
         </a>,

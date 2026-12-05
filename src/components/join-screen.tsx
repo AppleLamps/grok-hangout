@@ -20,12 +20,15 @@ async function problemFrom(response: Response) {
 
 export function JoinScreen({
   notice,
+  here: initialHere = null,
   onJoined,
 }: {
   notice?: string;
+  here?: number | null;
   onJoined: (username: string) => void;
 }) {
   const [name, setName] = useState("");
+  const [here, setHere] = useState(initialHere);
   const [error, setError] = useState(notice ?? "");
   const [suggestion, setSuggestion] = useState("");
   const [pending, setPending] = useState(false);
@@ -37,6 +40,35 @@ export function JoinScreen({
     const id = window.setTimeout(() => setName(saved), 0);
     return () => window.clearTimeout(id);
   }, []);
+
+  // With a mouse and a wide screen, the name field is ready to type in. On a
+  // phone that would throw the keyboard up before anyone has read the page.
+  useEffect(() => {
+    if (window.matchMedia("(pointer: fine) and (min-width: 768px)").matches) field.current?.focus();
+  }, []);
+
+  // Keep the count of people inside fresh while this page is open.
+  useEffect(() => {
+    let stopped = false;
+    async function refresh() {
+      if (document.hidden) return;
+      try {
+        const response = await fetch("/api/session", { cache: "no-store" });
+        const data = (await response.json()) as { username?: string | null; here?: unknown };
+        if (!stopped && typeof data.here === "number") setHere(data.here);
+      } catch {
+        /* keep the last count */
+      }
+    }
+    if (initialHere === null) void refresh();
+    const timer = window.setInterval(() => void refresh(), 20_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [initialHere]);
 
   const badChars = /[^A-Za-z0-9_]/.test(name);
   const hint = badChars
@@ -81,6 +113,24 @@ export function JoinScreen({
   return (
     <main className="flex min-h-dvh items-center justify-center px-6 py-12">
       <div className="w-full max-w-[400px]">
+        {here !== null ? (
+          <p
+            aria-live="polite"
+            className="mb-6 inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1 text-[13px] leading-5 text-muted-foreground"
+          >
+            <span aria-hidden="true" className="relative flex size-2">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-signal opacity-60 motion-reduce:animate-none" />
+              <span className="relative inline-flex size-2 rounded-full bg-signal" />
+            </span>
+            {here === 0 ? (
+              "Room is open. Be the first in."
+            ) : (
+              <span>
+                <span className="font-semibold text-foreground tabular-nums">{here.toLocaleString()}</span> here now
+              </span>
+            )}
+          </p>
+        ) : null}
         <h1 className="font-heading text-[56px] leading-[0.95] font-extrabold tracking-[-0.035em] sm:text-[68px]">
           The
           <br />

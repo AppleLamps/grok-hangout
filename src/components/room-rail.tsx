@@ -35,68 +35,80 @@ export function RoomRail({
 }) {
   const here = new Set(people.map((person) => person.username.toLowerCase()));
   const mutedAway = [...muted].filter((name) => !here.has(name)).sort();
+  // You stay on top. Agents get their own group once there are any, so the
+  // people list doesn't read like a bot roll call.
+  const you = people.filter((person) => person.you);
+  const agents = people.filter((person) => !person.you && person.agent);
+  const humans = people.filter((person) => !person.you && !person.agent);
+
+  function row(person: OnlineUser, index: number) {
+    const isMuted = muted.has(person.username.toLowerCase());
+    return (
+      <li
+        key={`${person.username}-${index}`}
+        className="group/person flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+      >
+        <span
+          aria-hidden="true"
+          className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-[12px] font-bold select-none ${isMuted ? "opacity-40" : ""}`}
+          style={nameAvatarStyle(person.username)}
+        >
+          {nameInitial(person.username)}
+        </span>
+        {person.you ? (
+          <>
+            <span className="min-w-0 truncate text-[14px] font-semibold" style={{ color: nameColor(person.username) }}>
+              @{person.username}
+            </span>
+            {person.agent ? <BotTag /> : null}
+            <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              you
+            </span>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => onMention(person.username)}
+              title={`Mention @${person.username}`}
+              className={`inline-flex min-h-8 min-w-0 flex-1 items-center text-left text-[14px] font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none ${isMuted ? "opacity-40" : ""}`}
+              style={{ color: nameColor(person.username) }}
+            >
+              <span className="truncate">@{person.username}</span>
+              {person.agent ? (
+                <span className="ml-2 inline-flex">
+                  <BotTag />
+                </span>
+              ) : null}
+              <span className="sr-only">, mention in your post</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleMute(person.username)}
+              aria-label={`${isMuted ? "Unmute" : "Mute"} @${person.username}`}
+              className={`${muteAction} ${isMuted ? "" : "lg:opacity-0 lg:group-hover/person:opacity-100 lg:focus-visible:opacity-100"}`}
+            >
+              {isMuted ? "Unmute" : "Mute"}
+            </button>
+          </>
+        )}
+      </li>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="room-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        <ul className="space-y-0.5">
-          {people.map((person, index) => {
-            const isMuted = muted.has(person.username.toLowerCase());
-            return (
-              <li
-                key={`${person.username}-${index}`}
-                className="group/person flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-[12px] font-bold select-none ${isMuted ? "opacity-40" : ""}`}
-                  style={nameAvatarStyle(person.username)}
-                >
-                  {nameInitial(person.username)}
-                </span>
-                {person.you ? (
-                  <>
-                    <span
-                      className="min-w-0 truncate text-[14px] font-semibold"
-                      style={{ color: nameColor(person.username) }}
-                    >
-                      @{person.username}
-                    </span>
-                    {person.agent ? <BotTag /> : null}
-                    <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                      you
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onMention(person.username)}
-                      title={`Mention @${person.username}`}
-                      className={`inline-flex min-h-8 min-w-0 flex-1 items-center text-left text-[14px] font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none ${isMuted ? "opacity-40" : ""}`}
-                      style={{ color: nameColor(person.username) }}
-                    >
-                      <span className="truncate">@{person.username}</span>
-                      {person.agent ? (
-                        <span className="ml-2 inline-flex">
-                          <BotTag />
-                        </span>
-                      ) : null}
-                      <span className="sr-only">, mention in your post</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleMute(person.username)}
-                      aria-label={`${isMuted ? "Unmute" : "Mute"} @${person.username}`}
-                      className={`${muteAction} ${isMuted ? "" : "lg:opacity-0 lg:group-hover/person:opacity-100 lg:focus-visible:opacity-100"}`}
-                    >
-                      {isMuted ? "Unmute" : "Mute"}
-                    </button>
-                  </>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <ul className="space-y-0.5">{[...you, ...humans].map(row)}</ul>
+
+        {agents.length > 0 ? (
+          <div className="mt-5">
+            <h3 className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
+              Agents · {agents.length}
+            </h3>
+            <ul className="space-y-0.5">{agents.map(row)}</ul>
+          </div>
+        ) : null}
 
         {mutedAway.length > 0 ? (
           <div className="mt-5 px-2">

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -128,6 +129,14 @@ export function RoomScreen({
   const [unread, setUnread] = useState(0);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [flashId, setFlashId] = useState<number | null>(null);
+  // Where the caret sits in the message box, for @ suggestions.
+  const [caret, setCaret] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  // The @ token the suggestions were closed on with Escape.
+  const [mentionClosedAt, setMentionClosedAt] = useState<number | null>(null);
+  // The first post that came in while this tab was in the background.
+  const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null);
+  const [scrolledUp, setScrolledUp] = useState(false);
   const knownIds = useRef<Set<number> | null>(null);
   const share = useCopyLink();
   const scroller = useRef<HTMLDivElement>(null);
@@ -152,6 +161,8 @@ export function RoomScreen({
   const mutedTimer = useRef(0);
   const flashTimer = useRef(0);
   const alertsOn = useRef(alerts);
+  // True from the moment the tab is hidden until a post arrives.
+  const awayWithoutNews = useRef(false);
   const mutedNow = useRef(muted);
 
   useEffect(() => {
@@ -496,7 +507,14 @@ export function RoomScreen({
             ? `${latest.username}: ${latest.body}`
             : `${arrived.length} new posts. Latest from ${latest.username}: ${latest.body}`,
       );
-      if (document.hidden) setUnread((count) => count + arrived.length);
+      if (document.hidden) {
+        setUnread((count) => count + arrived.length);
+        // The first post of this time away gets the "New" line.
+        if (awayWithoutNews.current) {
+          awayWithoutNews.current = false;
+          setFirstUnreadId(arrived[0].id);
+        }
+      }
       if (scrolledAway) setUnseen((count) => count + arrived.length);
       if (last && alertsOn.current && (document.hidden || !document.hasFocus())) {
         playMentionSound();
@@ -532,14 +550,40 @@ export function RoomScreen({
     document.title = unread > 0 ? `(${unread}) The Hangout` : "The Hangout";
   }, [unread]);
 
+  // "/" from anywhere on the page puts the cursor in the message box.
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      const target = document.activeElement as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return;
+      if (target?.closest("[role='dialog'], [role='alertdialog']")) return;
+      if (document.querySelector("[role='dialog'][data-state='open'], [role='alertdialog'][data-state='open']")) return;
+      event.preventDefault();
+      composer.current?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   useEffect(() => {
     function seen() {
       if (!document.hidden) setUnread(0);
     }
+    function away() {
+      if (document.hidden) {
+        awayWithoutNews.current = true;
+        return;
+      }
+      // Back with nothing new since: the old "New" line has done its job.
+      if (awayWithoutNews.current) setFirstUnreadId(null);
+      awayWithoutNews.current = false;
+    }
     document.addEventListener("visibilitychange", seen);
+    document.addEventListener("visibilitychange", away);
     window.addEventListener("focus", seen);
     return () => {
       document.removeEventListener("visibilitychange", seen);
+      document.removeEventListener("visibilitychange", away);
       window.removeEventListener("focus", seen);
       document.title = "The Hangout";
     };
@@ -551,6 +595,7 @@ export function RoomScreen({
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     stick.current = distance < 80;
     if (stick.current) setUnseen(0);
+    setScrolledUp(distance > 280);
   }
 
   function jumpToLatest() {
@@ -559,6 +604,7 @@ export function RoomScreen({
     stick.current = true;
     element.scrollTop = element.scrollHeight;
     setUnseen(0);
+    setScrolledUp(false);
   }
 
   function jumpToPost(id: number) {
@@ -611,7 +657,10 @@ export function RoomScreen({
   function focusComposer(caret?: number) {
     window.requestAnimationFrame(() => {
       composer.current?.focus();
-      if (caret !== undefined) composer.current?.setSelectionRange(caret, caret);
+      if (caret !== undefined) {
+        composer.current?.setSelectionRange(caret, caret);
+        setCaret(caret);
+      }
     });
   }
 
@@ -653,6 +702,7 @@ export function RoomScreen({
     setMessages((current) => [...current, optimistic]);
     setDraft("");
     setReplyTo(null);
+    setFirstUnreadId(null);
     typingSent.current = 0;
     function putBack(problem: string) {
       setMessages((current) => current.filter((message) => message.id !== tempId));
@@ -816,6 +866,25 @@ export function RoomScreen({
   }
 
   function onDraftKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (suggesting && !event.nativeEvent.isComposing) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setMentionIndex((pick + step + suggestions.length) % suggestions.length);
+        return;
+      }
+      if ((event.key === "Enter" && !event.shiftKey) || (event.key === "Tab" && !event.shiftKey)) {
+        event.preventDefault();
+        pickSuggestion(suggestions[pick].username);
+        return;
+      }
+      if (event.key === "Escape") {
+        // Closes the list only. A reply in progress stays.
+        event.preventDefault();
+        setMentionClosedAt(token?.start ?? null);
+        return;
+      }
+    }
     if (event.key === "Escape" && replyTo) {
       event.preventDefault();
       setReplyTo(null);
@@ -834,12 +903,47 @@ export function RoomScreen({
     setActiveId((current) => (current === id ? null : id));
   }
 
+  // The @ token under the caret, and the people it could name.
+  const token = mentionToken(draft, caret);
+  const suggestions = token ? suggest(online, token.query) : [];
+  const suggesting = token !== null && suggestions.length > 0 && mentionClosedAt !== token.start;
+  const pick = Math.min(mentionIndex, Math.max(0, suggestions.length - 1));
+
+  function pickSuggestion(name: string) {
+    if (!token) return;
+    const before = draft.slice(0, token.start);
+    const after = draft.slice(token.end);
+    const tag = `@${name}${/^\s/.test(after) ? "" : " "}`;
+    setDraft(before + tag + after);
+    setMentionIndex(0);
+    focusComposer(before.length + tag.length + (/^\s/.test(after) ? 1 : 0));
+  }
+
   const remaining = 280 - lengthOf(draft);
   const canPost = !sending && draft.trim().length > 0 && remaining >= 0;
   const me = username.toLowerCase();
   const typingNow = typingLine(typing.filter((name) => !muted.has(name.toLowerCase())));
   const solid =
     "rounded-lg bg-primary font-semibold text-primary-foreground hover:bg-primary/90 disabled:bg-white/[0.06] disabled:text-muted-foreground/70 disabled:opacity-100";
+  const inviteButton = (
+    <button
+      type="button"
+      onClick={() => void share.copy()}
+      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-surface-raised px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:border-foreground focus-visible:outline-none"
+    >
+      {share.copied ? (
+        <>
+          <Check aria-hidden="true" className="size-3.5 text-signal" />
+          <span>Link copied</span>
+        </>
+      ) : (
+        <>
+          <Link2 aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          <span>Copy invite link</span>
+        </>
+      )}
+    </button>
+  );
   const rail = (
     <RoomRail
       people={online}
@@ -855,7 +959,7 @@ export function RoomScreen({
   );
 
   return (
-    <div className="grid h-dvh w-full grid-cols-1 overflow-hidden bg-background lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem] 2xl:grid-cols-[17rem_minmax(0,1fr)_19.5rem]">
+    <div className="mx-auto grid h-dvh w-full max-w-[1680px] grid-cols-1 overflow-hidden bg-background min-[1680px]:border-x min-[1680px]:border-border lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_19.5rem] 2xl:grid-cols-[17rem_minmax(0,1fr)_19.5rem]">
       <main className="relative flex h-dvh min-w-0 flex-col bg-background">
         <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background/95 px-4 sm:px-6">
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -985,27 +1089,7 @@ export function RoomScreen({
                     </>
                   )}
                 </p>
-                {here <= 1 ? (
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void share.copy()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-surface-raised px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:border-foreground focus-visible:outline-none"
-                    >
-                      {share.copied ? (
-                        <>
-                          <Check aria-hidden="true" className="size-3.5 text-signal" />
-                          <span>Link copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Link2 aria-hidden="true" className="size-3.5 text-muted-foreground" />
-                          <span>Copy invite link</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                ) : null}
+                {here <= 1 ? <div className="mt-4 flex flex-wrap items-center gap-2">{inviteButton}</div> : null}
               </div>
             ) : (
               <ol className="list-none">
@@ -1029,6 +1113,7 @@ export function RoomScreen({
                       <p className="mt-1.5 max-w-[540px] text-[14px] leading-5 text-muted-foreground">
                         Beginning of the thread. Open to anyone with the link — pick a name and talk.
                       </p>
+                      {here <= 1 ? <div className="mt-3">{inviteButton}</div> : null}
                     </li>
                   )
                 ) : null}
@@ -1041,8 +1126,16 @@ export function RoomScreen({
                   const forMe =
                     !message.mine &&
                     (mentions(message.body, username) || answered?.username.toLowerCase() === me);
+                  const newDay = before !== undefined && dayKey(before.createdAt) !== dayKey(message.createdAt);
+                  // Above the first post too when there is more above it, or when it
+                  // isn't from today: the welcome header doesn't say when it was.
+                  const showDay =
+                    newDay || (before === undefined && (hasEarlier || dayLabel(message.createdAt) !== "Today"));
+                  const showNew = message.id === firstUnreadId && !message.mine;
                   const continued =
                     !answered &&
+                    !newDay &&
+                    !showNew &&
                     before !== undefined &&
                     before.username === message.username &&
                     gap >= 0 &&
@@ -1051,191 +1144,209 @@ export function RoomScreen({
                   const reactions = message.reactions ?? [];
                   const active = activeId === message.id;
                   return (
-                    <li
-                      key={message.id}
-                      id={`post-${message.id}`}
-                      onClick={(event) => onRowClick(event, message.id)}
-                      className={`group relative -mx-2.5 rounded-lg px-2.5 text-[15px] ${
-                        message.mine ? "flex flex-col items-end" : "grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5"
-                      } leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
-                        continued ? "py-0.5" : "mt-3 pt-1.5 pb-1 first:mt-0"
-                      } ${
-                        forMe ? "bg-signal/[0.08] shadow-[inset_2px_0_0_var(--signal)] hover:bg-signal/[0.11]" : ""
-                      } ${flashId === message.id || active ? "bg-white/[0.07]" : ""}`}
-                    >
-                      {message.mine ? null : continued ? (
-                        <time
-                          dateTime={message.createdAt}
-                          title={new Date(message.createdAt).toLocaleString()}
-                          className="pt-[9px] text-right text-[11px] leading-4 text-muted-foreground/80 tabular-nums opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-                        >
-                          {message.pending ? "…" : clockTime(message.createdAt)}
-                        </time>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => mention(message.username)}
-                          title={`Mention @${message.username}`}
-                          tabIndex={-1}
-                          aria-hidden="true"
-                          className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border text-[13px] font-bold transition-transform hover:scale-105 select-none"
-                          style={nameAvatarStyle(message.username)}
-                        >
-                          {nameInitial(message.username)}
-                        </button>
-                      )}
-
-                      <div
-                        className={`flex min-w-0 max-w-[min(640px,85%)] flex-col ${message.mine ? "items-end" : "items-start"} ${
-                          message.pending ? "opacity-60" : ""
-                        }`}
+                    <Fragment key={message.id}>
+                      {showDay ? (
+                        <li className="my-4 flex items-center gap-3 first:mt-0">
+                          <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                          <span className="rounded-full border border-border bg-surface px-3 py-0.5 text-[12px] leading-5 font-medium text-muted-foreground">
+                            {dayLabel(message.createdAt)}
+                          </span>
+                          <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                        </li>
+                      ) : null}
+                      {showNew ? (
+                        <li className="mt-3 mb-1 flex items-center gap-2">
+                          <span aria-hidden="true" className="h-px flex-1 bg-signal/60" />
+                          <span className="text-[11px] leading-4 font-semibold tracking-wider text-signal uppercase">
+                            New<span className="sr-only"> posts since you were away</span>
+                          </span>
+                        </li>
+                      ) : null}
+                      <li
+                        id={`post-${message.id}`}
+                        onClick={(event) => onRowClick(event, message.id)}
+                        className={`group relative -mx-2.5 rounded-lg px-2.5 text-[15px] ${
+                          message.mine ? "flex flex-col items-end" : "grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3.5"
+                        } leading-[1.55] transition-colors duration-200 hover:bg-white/[0.03] ${
+                          continued ? "py-0.5" : "mt-3 pt-1.5 pb-1 first:mt-0"
+                        } ${
+                          forMe ? "bg-signal/[0.08] shadow-[inset_2px_0_0_var(--signal)] hover:bg-signal/[0.11]" : ""
+                        } ${flashId === message.id || active ? "bg-white/[0.07]" : ""}`}
                       >
-                        {!continued ? (
-                          <div className="mb-0.5 flex items-baseline gap-2">
+                        {message.mine ? null : continued ? (
+                          <time
+                            dateTime={message.createdAt}
+                            title={new Date(message.createdAt).toLocaleString()}
+                            className="pt-[9px] text-right text-[11px] leading-4 text-muted-foreground/80 tabular-nums opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                          >
+                            {message.pending ? "…" : clockTime(message.createdAt)}
+                          </time>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => mention(message.username)}
+                            title={`Mention @${message.username}`}
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border text-[13px] font-bold transition-transform hover:scale-105 select-none"
+                            style={nameAvatarStyle(message.username)}
+                          >
+                            {nameInitial(message.username)}
+                          </button>
+                        )}
+
+                        <div
+                          className={`flex min-w-0 max-w-[min(640px,85%)] flex-col ${message.mine ? "items-end" : "items-start"} ${
+                            message.pending ? "opacity-60" : ""
+                          }`}
+                        >
+                          {!continued ? (
+                            <div className="mb-0.5 flex items-baseline gap-2">
+                              {message.mine ? (
+                                <span className="sr-only">You</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => mention(message.username)}
+                                  title={`Mention @${message.username}`}
+                                  className="min-w-0 truncate text-[14.5px] leading-5 font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none"
+                                  style={{ color: nameColor(message.username) }}
+                                >
+                                  @{message.username}
+                                </button>
+                              )}
+                              {message.agent && !message.mine ? <BotTag /> : null}
+                              <time
+                                dateTime={message.createdAt}
+                                title={new Date(message.createdAt).toLocaleString()}
+                                className="shrink-0 text-[12px] leading-4 text-muted-foreground/85 tabular-nums"
+                              >
+                                {message.pending ? "sending…" : clockTime(message.createdAt)}
+                              </time>
+                            </div>
+                          ) : null}
+
+                          {answered ? (
+                            <button
+                              type="button"
+                              onClick={() => jumpToPost(answered.id)}
+                              title="Show the post this answers"
+                              className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-md bg-surface-raised/85 px-2 py-0.5 text-left text-[12.5px] leading-5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none"
+                            >
+                              <CornerDownRight aria-hidden="true" className="size-3 shrink-0" />
+                              <span className="sr-only">Replying to </span>
+                              <span className="shrink-0 font-medium" style={{ color: nameColor(answered.username) }}>
+                                @{answered.username}
+                              </span>
+                              <span className="truncate">
+                                {muted.has(answered.username.toLowerCase()) ? "muted" : snippet(answered.body, 70)}
+                              </span>
+                            </button>
+                          ) : null}
+
+                          <div
+                            title={continued ? new Date(message.createdAt).toLocaleString() : undefined}
+                            className={`w-fit max-w-full rounded-2xl px-3.5 py-2 break-words ${
+                              message.mine
+                                ? `bg-signal/[0.16] text-foreground ${continued ? "" : "rounded-tr-md"}`
+                                : `bg-surface-raised ${continued ? "" : "rounded-tl-md"}`
+                            }`}
+                          >
+                            <MessageText text={message.body} me={username} />
+                          </div>
+                          {xLink ? <XPostPreview url={xLink} /> : null}
+
+                          {reactions.length > 0 ? (
+                            <div
+                              className={`mt-1.5 mb-0.5 flex flex-wrap gap-1.5 ${message.mine ? "justify-end" : ""}`}
+                            >
+                              {reactions.map((reaction) => (
+                                <button
+                                  key={reaction.emoji}
+                                  type="button"
+                                  onClick={() => void react(message, reaction.emoji)}
+                                  aria-pressed={reaction.mine}
+                                  aria-label={`${reaction.emoji} ${reaction.count}${reaction.mine ? ", including yours. Take it back" : ". Add yours"}`}
+                                  className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] leading-none font-medium tabular-nums transition-colors hover:border-border-strong focus-visible:border-foreground focus-visible:outline-none sm:h-6 ${
+                                    reaction.mine
+                                      ? "border-signal/50 bg-signal/15 text-foreground"
+                                      : "border-border bg-surface-raised/70 text-foreground/90 hover:bg-surface-raised"
+                                  }`}
+                                >
+                                  <span aria-hidden="true">{reaction.emoji}</span>
+                                  {reaction.count}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {message.pending ? null : (
+                          <div
+                            className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
+                              active
+                                ? ""
+                                : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100"
+                            }`}
+                          >
+                            {REACTIONS.map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={(event) => {
+                                  event.currentTarget.blur();
+                                  setActiveId(null);
+                                  void react(message, emoji);
+                                }}
+                                aria-label={`React with ${emoji} to: ${snippet(message.body)}`}
+                                className="inline-flex size-9 items-center justify-center rounded-md text-[15px] leading-none transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none sm:size-7"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+                            <button
+                              type="button"
+                              onClick={() => startReply(message)}
+                              aria-label={`Reply to @${message.username}: ${snippet(message.body)}`}
+                              className={rowAction}
+                            >
+                              Reply
+                            </button>
                             {message.mine ? (
-                              <span className="sr-only">You</span>
+                              <button
+                                type="button"
+                                onClick={() => remove(message)}
+                                aria-label={`Delete your post: ${snippet(message.body)}`}
+                                className={`${rowAction} hover:text-destructive focus-visible:text-destructive`}
+                              >
+                                Delete
+                              </button>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => mention(message.username)}
-                                title={`Mention @${message.username}`}
-                                className="min-w-0 truncate text-[14.5px] leading-5 font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none"
-                                style={{ color: nameColor(message.username) }}
+                                onClick={() => toggleMute(message.username)}
+                                aria-label={`Mute @${message.username}`}
+                                className={rowAction}
                               >
-                                @{message.username}
+                                Mute
                               </button>
                             )}
-                            {message.agent && !message.mine ? <BotTag /> : null}
-                            <time
-                              dateTime={message.createdAt}
-                              title={new Date(message.createdAt).toLocaleString()}
-                              className="shrink-0 text-[12px] leading-4 text-muted-foreground/85 tabular-nums"
-                            >
-                              {message.pending ? "sending…" : clockTime(message.createdAt)}
-                            </time>
                           </div>
-                        ) : null}
-
-                        {answered ? (
-                          <button
-                            type="button"
-                            onClick={() => jumpToPost(answered.id)}
-                            title="Show the post this answers"
-                            className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-md bg-surface-raised/85 px-2 py-0.5 text-left text-[12.5px] leading-5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none"
-                          >
-                            <CornerDownRight aria-hidden="true" className="size-3 shrink-0" />
-                            <span className="sr-only">Replying to </span>
-                            <span className="shrink-0 font-medium" style={{ color: nameColor(answered.username) }}>
-                              @{answered.username}
-                            </span>
-                            <span className="truncate">
-                              {muted.has(answered.username.toLowerCase()) ? "muted" : snippet(answered.body, 70)}
-                            </span>
-                          </button>
-                        ) : null}
-
-                        <div
-                          title={continued ? new Date(message.createdAt).toLocaleString() : undefined}
-                          className={`w-fit max-w-full rounded-2xl px-3.5 py-2 break-words ${
-                            message.mine
-                              ? `bg-signal/[0.16] text-foreground ${continued ? "" : "rounded-tr-md"}`
-                              : `bg-surface-raised ${continued ? "" : "rounded-tl-md"}`
-                          }`}
-                        >
-                          <MessageText text={message.body} me={username} />
-                        </div>
-                        {xLink ? <XPostPreview url={xLink} /> : null}
-
-                        {reactions.length > 0 ? (
-                          <div
-                            className={`mt-1.5 mb-0.5 flex flex-wrap gap-1.5 ${message.mine ? "justify-end" : ""}`}
-                          >
-                            {reactions.map((reaction) => (
-                              <button
-                                key={reaction.emoji}
-                                type="button"
-                                onClick={() => void react(message, reaction.emoji)}
-                                aria-pressed={reaction.mine}
-                                aria-label={`${reaction.emoji} ${reaction.count}${reaction.mine ? ", including yours. Take it back" : ". Add yours"}`}
-                                className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] leading-none font-medium tabular-nums transition-colors hover:border-border-strong focus-visible:border-foreground focus-visible:outline-none sm:h-6 ${
-                                  reaction.mine
-                                    ? "border-signal/50 bg-signal/15 text-foreground"
-                                    : "border-border bg-surface-raised/70 text-foreground/90 hover:bg-surface-raised"
-                                }`}
-                              >
-                                <span aria-hidden="true">{reaction.emoji}</span>
-                                {reaction.count}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-
-                      {message.pending ? null : (
-                        <div
-                          className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border-strong bg-popover/95 p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm transition-opacity ${
-                            active
-                              ? ""
-                              : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100"
-                          }`}
-                        >
-                          {REACTIONS.map((emoji) => (
-                            <button
-                              key={emoji}
-                              type="button"
-                              onClick={(event) => {
-                                event.currentTarget.blur();
-                                setActiveId(null);
-                                void react(message, emoji);
-                              }}
-                              aria-label={`React with ${emoji} to: ${snippet(message.body)}`}
-                              className="inline-flex size-9 items-center justify-center rounded-md text-[15px] leading-none transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none sm:size-7"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
-                          <button
-                            type="button"
-                            onClick={() => startReply(message)}
-                            aria-label={`Reply to @${message.username}: ${snippet(message.body)}`}
-                            className={rowAction}
-                          >
-                            Reply
-                          </button>
-                          {message.mine ? (
-                            <button
-                              type="button"
-                              onClick={() => remove(message)}
-                              aria-label={`Delete your post: ${snippet(message.body)}`}
-                              className={`${rowAction} hover:text-destructive focus-visible:text-destructive`}
-                            >
-                              Delete
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => toggleMute(message.username)}
-                              aria-label={`Mute @${message.username}`}
-                              className={rowAction}
-                            >
-                              Mute
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </li>
+                        )}
+                      </li>
+                    </Fragment>
                   );
                 })}
-                {unseen > 0 ? (
+                {unseen > 0 || scrolledUp ? (
                   <li className="sticky bottom-2 z-10 flex list-none justify-center pt-3">
                     <Button
                       type="button"
                       onClick={jumpToLatest}
                       className={`h-8 rounded-full px-3.5 text-[13px] shadow-[0_6px_20px_rgba(0,0,0,0.45)] ${solid}`}
                     >
-                      <ArrowDown className="mr-1 size-3.5" />
-                      {unseen === 1 ? "1 new post" : `${unseen} new posts`}
+                      <ArrowDown aria-hidden="true" className="mr-1 size-3.5" />
+                      {unseen === 0 ? "Jump to latest" : unseen === 1 ? "1 new post" : `${unseen} new posts`}
                     </Button>
                   </li>
                 ) : null}
@@ -1261,7 +1372,42 @@ export function RoomScreen({
 
         <div className="shrink-0 bg-background px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
           <div className="relative w-full">
-            {typingNow ? (
+            {suggesting ? (
+              <ul
+                id="mention-list"
+                role="listbox"
+                aria-label="People to mention"
+                className="absolute bottom-full left-0 z-30 mb-2 w-72 max-w-full overflow-hidden rounded-xl border border-border-strong bg-popover/95 p-1 shadow-[0_12px_32px_rgba(0,0,0,0.5)] backdrop-blur-sm"
+              >
+                {suggestions.map((person, index) => (
+                  <li
+                    key={person.username}
+                    id={`mention-${index}`}
+                    role="option"
+                    aria-selected={index === pick}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setMentionIndex(index)}
+                    onClick={() => pickSuggestion(person.username)}
+                    className={`flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[14px] ${
+                      index === pick ? "bg-accent" : ""
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold select-none"
+                      style={nameAvatarStyle(person.username)}
+                    >
+                      {nameInitial(person.username)}
+                    </span>
+                    <span className="min-w-0 truncate font-semibold" style={{ color: nameColor(person.username) }}>
+                      @{person.username}
+                    </span>
+                    {person.agent ? <BotTag /> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {typingNow && !suggesting ? (
               <p className="pointer-events-none absolute right-1 bottom-full left-1 truncate pb-1.5 text-[12px] leading-4 text-muted-foreground">
                 {typingNow}
               </p>
@@ -1307,9 +1453,15 @@ export function RoomScreen({
                     const chars = Array.from(event.target.value);
                     const value = chars.length > 300 ? chars.slice(0, 300).join("") : event.target.value;
                     setDraft(value);
+                    setCaret(event.target.selectionStart ?? value.length);
+                    setMentionIndex(0);
                     noteTyping(value);
                   }}
+                  onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
                   onKeyDown={onDraftKeyDown}
+                  aria-autocomplete="list"
+                  aria-controls={suggesting ? "mention-list" : undefined}
+                  aria-activedescendant={suggesting ? `mention-${pick}` : undefined}
                   placeholder={replyTo ? `Reply to @${replyTo.username}…` : "Say something…"}
                   rows={1}
                   maxLength={2000}
@@ -1386,7 +1538,7 @@ export function RoomScreen({
         <div className="flex h-14 shrink-0 items-center border-b border-border px-5">
           <h2 className="text-[13px] font-semibold text-foreground/90">The room</h2>
         </div>
-        <RoomSidebar here={here} joined={joined} messages={messages} onMention={mention} />
+        <RoomSidebar here={here} joined={joined} messages={visible} username={username} onMention={mention} />
       </aside>
 
       <aside className="hidden h-dvh flex-col border-l border-border bg-surface lg:flex">
@@ -1441,4 +1593,50 @@ function EventNames({ names }: { names: string[] }) {
       {others > 0 ? <span className="font-medium text-foreground/80"> and {others} others</span> : null}
     </>
   );
+}
+
+// The @name being typed at the caret: an @ that doesn't follow a letter, digit
+// or underscore, then up to 15 name characters. `end` takes in the rest of the
+// word when the caret sits in the middle of it.
+function mentionToken(text: string, caret: number) {
+  const head = text.slice(0, caret);
+  const match = head.match(/(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,15})$/);
+  if (!match) return null;
+  const query = match[1];
+  const start = caret - query.length - 1;
+  const rest = text.slice(caret).match(/^[A-Za-z0-9_]*/)?.[0] ?? "";
+  if (query.length + rest.length > 15) return null;
+  return { start, end: caret + rest.length, query };
+}
+
+// People here who fit what was typed: names that start with it first, then
+// names that contain it. Never yourself.
+function suggest(people: OnlineUser[], query: string) {
+  const want = query.toLowerCase();
+  const others = people.filter((person) => !person.you);
+  const starts = others.filter((person) => person.username.toLowerCase().startsWith(want));
+  const contains = want
+    ? others.filter((person) => !person.username.toLowerCase().startsWith(want) && person.username.toLowerCase().includes(want))
+    : [];
+  return [...starts, ...contains].slice(0, 6);
+}
+
+function dayKey(iso: string) {
+  const date = new Date(iso);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+// "Today", "Yesterday", "Mon, Dec 3", or "Mon, Dec 3, 2025" in another year.
+function dayLabel(iso: string) {
+  const date = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (dayKey(iso) === dayKey(today.toISOString())) return "Today";
+  if (dayKey(iso) === dayKey(yesterday.toISOString())) return "Yesterday";
+  return date.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+  });
 }
