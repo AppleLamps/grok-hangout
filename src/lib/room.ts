@@ -85,7 +85,7 @@ export async function pruneMessages() {
 
 let lastPrune = 0;
 
-export async function claimRateSlot(kind: "join" | "post" | "react" | "typing" | "preview", subject: string, limit: number) {
+export async function claimRateSlot(kind: "join" | "post" | "react" | "preview", subject: string, limit: number) {
   const rows = await sql(
     `with recent as (
        select count(*)::int as n
@@ -169,14 +169,14 @@ export async function suggestName(username: string) {
   return null;
 }
 
-async function reactionsSince(tokenHash: string, firstId: number) {
+async function reactionsBetween(tokenHash: string, firstId: number, lastId: number) {
   const rows = await sql<{ message_id: unknown; emoji: string; n: unknown; mine: unknown }>(
     `select message_id, emoji, count(*)::int as n, bool_or(token_hash = $1) as mine
      from reactions
-     where message_id >= $2
+     where message_id between $2 and $3
      group by message_id, emoji
      order by min(created_at) asc`,
-    [tokenHash, firstId],
+    [tokenHash, firstId, lastId],
   );
   const byMessage = new Map<number, Reaction[]>();
   for (const row of rows) {
@@ -190,7 +190,7 @@ async function reactionsSince(tokenHash: string, firstId: number) {
 
 async function withReactions(tokenHash: string, messages: RoomMessage[]) {
   if (messages.length === 0) return messages;
-  const reactions = await reactionsSince(tokenHash, messages[0].id);
+  const reactions = await reactionsBetween(tokenHash, messages[0].id, messages[messages.length - 1].id);
   return messages.map((message) => ({ ...message, reactions: reactions.get(message.id) ?? [] }));
 }
 
@@ -283,7 +283,7 @@ export async function toggleReaction(tokenHash: string, messageId: number, emoji
       [messageId, tokenHash, emoji],
     );
   }
-  const reactions = await reactionsSince(tokenHash, messageId);
+  const reactions = await reactionsBetween(tokenHash, messageId, messageId);
   return reactions.get(messageId) ?? [];
 }
 

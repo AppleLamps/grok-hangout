@@ -1,8 +1,9 @@
 import { connection } from "next/server";
-import { isResponse, isSameSiteWrite, json, requireRoom, visitorId } from "@/lib/http";
-import { claimRateSlot, setTyping } from "@/lib/room";
+import { isResponse, isSameSiteWrite, json, requireRoom } from "@/lib/http";
+import { setTyping } from "@/lib/room";
 
-// The client calls this every few seconds while someone is writing.
+// The client calls this every few seconds while someone is writing. It is one
+// small update, the same cost as the presence update every feed request makes.
 export async function POST(request: Request) {
   await connection();
   if (!isSameSiteWrite(request)) {
@@ -10,7 +11,6 @@ export async function POST(request: Request) {
   }
   const session = await requireRoom();
   if (isResponse(session)) return session;
-  if (!(await claimRateSlot("typing", await visitorId(), 40))) return json({ ok: true });
   await setTyping(session.sessionId, true);
   return json({ ok: true });
 }

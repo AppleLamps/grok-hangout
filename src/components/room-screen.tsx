@@ -45,6 +45,7 @@ import { REACTIONS, type FeedPayload, type OnlineUser, type Reaction, type RoomM
 
 const UNDO_MS = 4000;
 const TYPING_EVERY_MS = 3000;
+const REJOIN_MS = 2 * 60 * 1000;
 
 // Someone walking in or leaving, as this browser saw it happen.
 type RoomEvent = {
@@ -168,13 +169,34 @@ export function RoomScreen({
       if (!before) return;
       const at = new Date().toISOString();
       const fresh: RoomEvent[] = [];
+      const back = new Set<string>();
       for (const [key, name] of next) {
-        if (!before.has(key)) fresh.push({ id: `${at}-join-${key}`, kind: "join", username: name, at });
+        if (!before.has(key)) {
+          back.add(key);
+          fresh.push({ id: `${at}-join-${key}`, kind: "join", username: name, at });
+        }
       }
       for (const [key, name] of before) {
         if (!next.has(key)) fresh.push({ id: `${at}-leave-${key}`, kind: "leave", username: name, at });
       }
-      if (fresh.length > 0) setEvents((current) => [...current, ...fresh].slice(-60));
+      if (fresh.length === 0) return;
+      setEvents((current) => {
+        // A background tab can drop out for a moment and come back. Take the
+        // "left" line away instead of logging a leave and a join each time.
+        const recent = Date.now() - REJOIN_MS;
+        const returned = new Set(
+          current
+            .filter(
+              (event) =>
+                event.kind === "leave" && back.has(event.username.toLowerCase()) && Date.parse(event.at) > recent,
+            )
+            .map((event) => event.username.toLowerCase()),
+        );
+        return [
+          ...current.filter((event) => !(event.kind === "leave" && returned.has(event.username.toLowerCase()))),
+          ...fresh.filter((event) => !(event.kind === "join" && returned.has(event.username.toLowerCase()))),
+        ].slice(-60);
+      });
     }
 
     async function tick() {
@@ -851,7 +873,9 @@ export function RoomScreen({
                             <span className="shrink-0" style={{ color: nameColor(answered.username) }}>
                               @{answered.username}
                             </span>
-                            <span className="truncate">{snippet(answered.body, 70)}</span>
+                            <span className="truncate">
+                              {muted.has(answered.username.toLowerCase()) ? "muted" : snippet(answered.body, 70)}
+                            </span>
                           </button>
                         ) : null}
                         <MessageText text={message.body} me={username} />

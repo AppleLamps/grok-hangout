@@ -6,6 +6,8 @@ import type { XPreview } from "@/lib/types";
 
 const cache = new Map<string, { at: number; preview: XPreview | null }>();
 const KEEP_MS = 60 * 60 * 1000;
+// A lookup that failed may work in a minute, so a miss is kept only briefly.
+const KEEP_MISS_MS = 60 * 1000;
 const MAX_ENTRIES = 500;
 
 function decode(text: string) {
@@ -51,7 +53,7 @@ export async function GET(request: Request) {
   if (!post) return json({ preview: null }, 400);
   const key = post.id;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < KEEP_MS) return json({ preview: hit.preview });
+  if (hit && Date.now() - hit.at < (hit.preview ? KEEP_MS : KEEP_MISS_MS)) return json({ preview: hit.preview });
 
   if (!(await claimRateSlot("preview", await visitorId(), 30))) return json({ preview: null }, 429);
   let preview: XPreview | null = null;
