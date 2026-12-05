@@ -1,8 +1,14 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { AlertDialog } from "@base-ui/react/alert-dialog";
-import { ArrowDown } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
+import { ArrowDown, CornerDownRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -12,200 +18,66 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { MessageText, mentions } from "@/components/message-text";
-import { lengthOf } from "@/lib/text";
+import { LeaveDialog } from "@/components/leave-dialog";
+import { MessageText, firstXPostLink, mentions } from "@/components/message-text";
+import { RoomRail } from "@/components/room-rail";
+import { XPostPreview } from "@/components/x-post-preview";
 import { nameColor } from "@/lib/name-color";
-import type { FeedPayload, OnlineUser, RoomMessage } from "@/lib/types";
-
-async function errorFrom(response: Response) {
-  try {
-    const data = (await response.json()) as { error?: unknown };
-    if (typeof data.error === "string") return data.error;
-  } catch {
-    /* ignore */
-  }
-  return "Something went wrong. Try again.";
-}
-
-type Share = { copied: boolean; copy: () => Promise<void> };
-
-// The thread is laid out as a log: time, name, then what was said. The
-// composer uses the same columns, so a draft sits where the post will land.
-const COLUMNS = "sm:grid sm:grid-cols-[2.75rem_8.5rem_minmax(0,1fr)] sm:gap-x-3";
-const TEXT_COLUMN = "sm:pl-[220px]";
-
-const textAction =
-  "inline-flex min-h-11 items-center underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none lg:min-h-8";
-
-// Who is here, how to bring more people in, and the way out. The desktop rail
-// and the phone sheet both show this.
-function RoomRail({
-  people,
-  share,
-  onMention,
-  onLeave,
-}: {
-  people: OnlineUser[];
-  share: Share;
-  onMention: (username: string) => void;
-  onLeave: () => void;
-}) {
-  return (
-    <div className="px-5 text-[15px] leading-5">
-      <ul>
-        {people.map((person, index) => (
-          <li key={`${person.username}-${index}`} className="flex min-h-11 items-center gap-2 lg:min-h-8">
-            {person.you ? (
-              <>
-                <span className="min-w-0 truncate font-semibold" style={{ color: nameColor(person.username) }}>
-                  @{person.username}
-                </span>
-                <span className="text-[13px] text-muted-foreground">you</span>
-                <button
-                  type="button"
-                  onClick={onLeave}
-                  className="ml-auto inline-flex min-h-11 shrink-0 items-center text-[13px] text-muted-foreground underline decoration-transparent underline-offset-4 hover:text-destructive hover:decoration-destructive focus-visible:text-destructive focus-visible:decoration-destructive focus-visible:outline-none lg:min-h-8"
-                >
-                  Leave
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onMention(person.username)}
-                title={`Mention @${person.username}`}
-                className="inline-flex min-h-11 max-w-full min-w-0 items-center font-semibold underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current focus-visible:outline-none lg:min-h-8"
-                style={{ color: nameColor(person.username) }}
-              >
-                <span className="truncate">@{person.username}</span>
-                <span className="sr-only">, mention in your post</span>
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <div className="mt-4 border-t border-border pt-4 text-[13px] text-muted-foreground">
-        <p>One thread, open to anyone with the link. Your name is yours until you leave.</p>
-        <p className="mt-1 flex flex-wrap gap-x-4 text-foreground lg:mt-2">
-          <button type="button" onClick={() => void share.copy()} className={textAction}>
-            {share.copied ? "Link copied" : "Copy invite link"}
-          </button>
-          <button
-            type="button"
-            onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
-            className={textAction}
-          >
-            Share on X
-          </button>
-        </p>
-      </div>
-    </div>
-  );
-}
+import {
+  COLUMNS,
+  DRAFT_KEY,
+  TEXT_COLUMN,
+  byTime,
+  clockTime,
+  errorFrom,
+  playMentionSound,
+  readDraft,
+  readMuted,
+  readNotify,
+  saveMuted,
+  saveNotify,
+  snippet,
+  typingLine,
+  useCopyLink,
+} from "@/lib/room-client";
+import { lengthOf } from "@/lib/text";
+import { REACTIONS, type FeedPayload, type OnlineUser, type Reaction, type RoomMessage } from "@/lib/types";
 
 const UNDO_MS = 4000;
+const TYPING_EVERY_MS = 3000;
 
-function snippet(text: string) {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const chars = Array.from(flat);
-  return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : flat;
+// Someone walking in or leaving, as this browser saw it happen.
+type RoomEvent = {
+  id: string;
+  kind: "join" | "leave";
+  username: string;
+  at: string;
+};
+
+type Row = { kind: "post"; message: RoomMessage } | { kind: "event"; event: RoomEvent };
+
+function signature(message: RoomMessage) {
+  const reactions = (message.reactions ?? [])
+    .map((reaction) => `${reaction.emoji}${reaction.count}${reaction.mine ? "!" : ""}`)
+    .join(",");
+  return `${message.id}|${message.body}|${message.replyTo?.id ?? 0}|${reactions}`;
 }
 
-function clockTime(iso: string) {
-  return new Date(iso)
-    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    .replace(/\s?[AP]M$/i, "");
+function toggled(reactions: Reaction[] | undefined, emoji: string) {
+  const list = reactions ?? [];
+  const existing = list.find((reaction) => reaction.emoji === emoji);
+  if (!existing) return [...list, { emoji, count: 1, mine: true }];
+  return list
+    .map((reaction) =>
+      reaction.emoji === emoji
+        ? { ...reaction, count: reaction.count + (reaction.mine ? -1 : 1), mine: !reaction.mine }
+        : reaction,
+    )
+    .filter((reaction) => reaction.count > 0);
 }
 
-function useCopyLink() {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef(0);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  async function copy() {
-    const url = window.location.origin;
-    try {
-      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
-        await navigator.share({ title: "The Hangout", url });
-        return;
-      }
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* the person closed the share sheet, or the clipboard is blocked */
-    }
-  }
-  return { copied, copy };
-}
-
-function xIntentUrl() {
-  const params = new URLSearchParams({
-    text: "Come hang out. No account, just pick a name.",
-    url: window.location.origin,
-  });
-  return `https://x.com/intent/post?${params}`;
-}
-
-const DRAFT_KEY = "hangout-draft";
-
-function readDraft() {
-  try {
-    return typeof window === "undefined" ? "" : (sessionStorage.getItem(DRAFT_KEY) ?? "");
-  } catch {
-    return "";
-  }
-}
-
-function byTime(a: RoomMessage, b: RoomMessage) {
-  return a.createdAt.localeCompare(b.createdAt) || a.id - b.id;
-}
-
-function LeaveDialog({
-  open,
-  onOpenChange,
-  onLeave,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onLeave: () => void;
-}) {
-  return (
-    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
-      <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-black/60 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[min(340px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-popover p-5 text-popover-foreground transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
-          <AlertDialog.Title className="font-heading text-[22px] leading-7 font-extrabold tracking-[-0.02em]">
-            Leave the room?
-          </AlertDialog.Title>
-          <AlertDialog.Description className="mt-1 text-[15px] leading-5 text-muted-foreground">
-            Your name frees up, and someone else can take it.
-          </AlertDialog.Description>
-          <div className="mt-6 flex justify-end gap-2">
-            <AlertDialog.Close
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-11 rounded-md border border-input px-5 text-[15px] font-semibold hover:bg-accent"
-                />
-              }
-            >
-              Stay
-            </AlertDialog.Close>
-            <Button
-              type="button"
-              onClick={onLeave}
-              className="h-11 rounded-md bg-destructive px-5 text-[15px] font-semibold text-primary-foreground hover:bg-destructive/90"
-            >
-              Leave
-            </Button>
-          </div>
-        </AlertDialog.Popup>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
-  );
-}
+const rowAction =
+  "inline-flex h-9 items-center rounded-sm px-2 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none sm:h-7";
 
 export function RoomScreen({
   username,
@@ -216,7 +88,14 @@ export function RoomScreen({
 }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
+  const [typing, setTyping] = useState<string[]>([]);
+  const [events, setEvents] = useState<RoomEvent[]>([]);
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [draft, setDraft] = useState(readDraft);
+  const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
+  const [muted, setMuted] = useState(readMuted);
+  const [alerts, setAlerts] = useState(readNotify);
   const [postError, setPostError] = useState("");
   const [feedError, setFeedError] = useState("");
   const [live, setLive] = useState(true);
@@ -225,18 +104,35 @@ export function RoomScreen({
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [undo, setUndo] = useState<RoomMessage | null>(null);
+  const [mutedNote, setMutedNote] = useState("");
   const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [unread, setUnread] = useState(0);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [flashId, setFlashId] = useState<number | null>(null);
   const knownIds = useRef<Set<number> | null>(null);
   const share = useCopyLink();
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const previousCount = useRef(0);
   const leaving = useRef(false);
   const hiddenIds = useRef(new Set<number>());
   const pendingDeletes = useRef(new Map<number, number>());
+  const roster = useRef<Map<string, string> | null>(null);
+  const oldestId = useRef<number | null>(null);
+  const keepFromBottom = useRef<number | null>(null);
+  const typingSent = useRef(0);
+  const mutedTimer = useRef(0);
+  const flashTimer = useRef(0);
+  const alertsOn = useRef(alerts);
+  const mutedNow = useRef(muted);
+
+  useEffect(() => {
+    alertsOn.current = alerts;
+    mutedNow.current = muted;
+  }, [alerts, muted]);
 
   useEffect(() => {
     const deletes = pendingDeletes.current;
@@ -251,6 +147,8 @@ export function RoomScreen({
     window.addEventListener("pagehide", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.clearTimeout(mutedTimer.current);
+      window.clearTimeout(flashTimer.current);
       flush();
     };
   }, []);
@@ -258,6 +156,26 @@ export function RoomScreen({
   useEffect(() => {
     let stopped = false;
     let timer = 0;
+
+    // Compare who is here now with who was here a moment ago, and write the
+    // difference into the log.
+    function noteRoster(people: OnlineUser[]) {
+      const next = new Map(
+        people.filter((person) => !person.you).map((person) => [person.username.toLowerCase(), person.username]),
+      );
+      const before = roster.current;
+      roster.current = next;
+      if (!before) return;
+      const at = new Date().toISOString();
+      const fresh: RoomEvent[] = [];
+      for (const [key, name] of next) {
+        if (!before.has(key)) fresh.push({ id: `${at}-join-${key}`, kind: "join", username: name, at });
+      }
+      for (const [key, name] of before) {
+        if (!next.has(key)) fresh.push({ id: `${at}-leave-${key}`, kind: "leave", username: name, at });
+      }
+      if (fresh.length > 0) setEvents((current) => [...current, ...fresh].slice(-60));
+    }
 
     async function tick() {
       if (stopped || leaving.current) return;
@@ -274,7 +192,17 @@ export function RoomScreen({
         setLive(true);
         setFeedError("");
         setReady(true);
-        setOnline(data.online);
+        setOnline((current) =>
+          current.map((person) => person.username).join() === data.online.map((person) => person.username).join()
+            ? current
+            : data.online,
+        );
+        setTyping((current) => (current.join() === data.typing.join() ? current : data.typing));
+        noteRoster(data.online);
+        const windowStart = data.messages[0]?.id;
+        if (windowStart !== undefined && (oldestId.current === null || oldestId.current >= windowStart)) {
+          setHasEarlier(data.hasEarlier);
+        }
         setMessages((current) => {
           for (const id of hiddenIds.current) {
             if (!data.messages.some((message) => message.id === id)) hiddenIds.current.delete(id);
@@ -282,6 +210,18 @@ export function RoomScreen({
           const confirmed = data.messages.filter((message) => !hiddenIds.current.has(message.id));
           const seen = new Set(confirmed.map((message) => message.id));
           const newest = confirmed.reduce((max, message) => Math.max(max, message.id), 0);
+          // Posts older than what the server sends now: ones that scrolled out
+          // of its window, and earlier pages this person loaded.
+          const earlier =
+            windowStart === undefined
+              ? []
+              : current.filter(
+                  (message) =>
+                    !message.pending &&
+                    message.id > 0 &&
+                    message.id < windowStart &&
+                    !hiddenIds.current.has(message.id),
+                );
           const pending = current.filter(
             (message) =>
               message.pending &&
@@ -296,14 +236,10 @@ export function RoomScreen({
               !seen.has(message.id) &&
               !hiddenIds.current.has(message.id),
           );
-          const next = [...confirmed, ...justSent, ...pending].sort(
-            (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id,
-          );
+          const next = [...earlier, ...confirmed, ...justSent, ...pending].sort(byTime);
           const same =
             current.length === next.length &&
-            current.every(
-              (message, index) => message.id === next[index]?.id && message.body === next[index]?.body,
-            );
+            current.every((message, index) => signature(message) === signature(next[index]));
           return same ? current : next;
         });
       } catch {
@@ -327,28 +263,69 @@ export function RoomScreen({
     };
   }, [onSignedOut]);
 
+  const visible = messages.filter((message) => message.mine || !muted.has(message.username.toLowerCase()));
+  const rows: Row[] = [
+    ...visible.map((message): Row => ({ kind: "post", message })),
+    ...events
+      .filter((event) => !muted.has(event.username.toLowerCase()))
+      .map((event): Row => ({ kind: "event", event })),
+  ].sort((a, b) => {
+    const left = a.kind === "post" ? a.message.createdAt : a.event.at;
+    const right = b.kind === "post" ? b.message.createdAt : b.event.at;
+    return left.localeCompare(right);
+  });
+
   useLayoutEffect(() => {
     const element = scroller.current;
-    const grew = messages.length > previousCount.current;
-    previousCount.current = messages.length;
-    if (!element || !grew) return;
-    if (stick.current) {
+    oldestId.current = messages.find((message) => message.id > 0)?.id ?? null;
+    const count = messages.length + events.length;
+    const grew = count > previousCount.current;
+    previousCount.current = count;
+    if (!element) return;
+    if (keepFromBottom.current !== null) {
+      // Earlier posts were added above: hold the reader's place.
+      element.scrollTop = element.scrollHeight - keepFromBottom.current;
+      keepFromBottom.current = null;
+      return;
+    }
+    if (grew && stick.current) {
       element.scrollTop = element.scrollHeight;
       setUnseen(0);
     }
-  }, [messages]);
+  }, [messages, events]);
 
-  // Tell screen readers about new posts from other people, and count them in
-  // the tab title while the tab is in the background.
+  // A link preview or a reaction can make the log taller after it rendered.
+  useEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // Tell screen readers about new posts from other people, count them in the
+  // tab title while the tab is in the background, and alert on a mention.
   useEffect(() => {
     if (!ready) return;
     const known = knownIds.current;
     knownIds.current = new Set(messages.map((message) => message.id));
     if (!known) return;
-    const arrived = messages.filter((message) => !message.mine && message.id > 0 && !known.has(message.id));
+    const newestKnown = [...known].reduce((max, id) => Math.max(max, id), 0);
+    const arrived = messages.filter(
+      (message) =>
+        !message.mine &&
+        message.id > newestKnown &&
+        !known.has(message.id) &&
+        !mutedNow.current.has(message.username.toLowerCase()),
+    );
     if (arrived.length === 0) return;
     const latest = arrived[arrived.length - 1];
-    const mentioned = arrived.filter((message) => mentions(message.body, username));
+    const me = username.toLowerCase();
+    const mentioned = arrived.filter(
+      (message) => mentions(message.body, username) || message.replyTo?.username.toLowerCase() === me,
+    );
     const scrolledAway = !stick.current;
     const id = window.setTimeout(() => {
       const last = mentioned[mentioned.length - 1];
@@ -361,6 +338,23 @@ export function RoomScreen({
       );
       if (document.hidden) setUnread((count) => count + arrived.length);
       if (scrolledAway) setUnseen((count) => count + arrived.length);
+      if (last && alertsOn.current && (document.hidden || !document.hasFocus())) {
+        playMentionSound();
+        try {
+          if ("Notification" in window && Notification.permission === "granted") {
+            const note = new Notification(`@${last.username} mentioned you`, {
+              body: last.body,
+              tag: "hangout-mention",
+            });
+            note.onclick = () => {
+              window.focus();
+              note.close();
+            };
+          }
+        } catch {
+          /* the sound still played */
+        }
+      }
     }, 0);
     return () => window.clearTimeout(id);
   }, [messages, ready, username]);
@@ -407,6 +401,60 @@ export function RoomScreen({
     setUnseen(0);
   }
 
+  function jumpToPost(id: number) {
+    const target = document.getElementById(`post-${id}`);
+    if (!target) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+    setFlashId(id);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashId(null), 1600);
+  }
+
+  async function loadEarlier() {
+    const before = oldestId.current;
+    if (loadingEarlier || before === null) return;
+    setLoadingEarlier(true);
+    try {
+      const response = await fetch(`/api/feed?before=${before}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("earlier");
+      const data = (await response.json()) as { messages: RoomMessage[]; hasEarlier: boolean };
+      const element = scroller.current;
+      if (element) keepFromBottom.current = element.scrollHeight - element.scrollTop;
+      stick.current = false;
+      setHasEarlier(data.hasEarlier);
+      setMessages((current) => {
+        const have = new Set(current.map((message) => message.id));
+        return [...data.messages.filter((message) => !have.has(message.id)), ...current].sort(byTime);
+      });
+    } catch {
+      setFeedError("Couldn't load earlier posts. Try again.");
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
+
+  function noteTyping(value: string) {
+    if (value.trim() === "") {
+      if (typingSent.current) {
+        typingSent.current = 0;
+        void fetch("/api/typing", { method: "DELETE" }).catch(() => {});
+      }
+      return;
+    }
+    if (Date.now() - typingSent.current > TYPING_EVERY_MS) {
+      typingSent.current = Date.now();
+      void fetch("/api/typing", { method: "POST" }).catch(() => {});
+    }
+  }
+
+  function focusComposer(caret?: number) {
+    window.requestAnimationFrame(() => {
+      composer.current?.focus();
+      if (caret !== undefined) composer.current?.setSelectionRange(caret, caret);
+    });
+  }
+
   function mention(name: string) {
     setPeopleOpen(false);
     const element = composer.current;
@@ -416,15 +464,18 @@ export function RoomScreen({
     const after = draft.slice(end);
     const tag = `${before && !/\s$/.test(before) ? " " : ""}@${name} `;
     setDraft(before + tag + after);
-    const caret = before.length + tag.length;
-    window.requestAnimationFrame(() => {
-      composer.current?.focus();
-      composer.current?.setSelectionRange(caret, caret);
-    });
+    focusComposer(before.length + tag.length);
+  }
+
+  function startReply(message: RoomMessage) {
+    setReplyTo(message);
+    setActiveId(null);
+    focusComposer();
   }
 
   async function post() {
     const body = draft;
+    const answering = replyTo;
     if (sending || lengthOf(body.trim()) === 0 || lengthOf(body.trim()) > 280) return;
     setSending(true);
     setPostError("");
@@ -436,15 +487,24 @@ export function RoomScreen({
       createdAt: new Date().toISOString(),
       mine: true,
       pending: true,
+      replyTo: answering ? { id: answering.id, username: answering.username, body: answering.body } : null,
     };
     stick.current = true;
     setMessages((current) => [...current, optimistic]);
     setDraft("");
+    setReplyTo(null);
+    typingSent.current = 0;
+    function putBack(problem: string) {
+      setMessages((current) => current.filter((message) => message.id !== tempId));
+      setDraft(body);
+      setReplyTo(answering);
+      setPostError(problem);
+    }
     try {
       const response = await fetch("/api/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({ body, replyTo: answering?.id ?? null }),
       });
       if (response.status === 401 || response.status === 409) {
         const data = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -452,24 +512,80 @@ export function RoomScreen({
         return;
       }
       if (!response.ok) {
-        setMessages((current) => current.filter((message) => message.id !== tempId));
-        setDraft(body);
-        setPostError(await errorFrom(response));
+        putBack(await errorFrom(response));
         return;
       }
       const data = (await response.json()) as { message: RoomMessage };
       setMessages((current) => {
         const without = current.filter((message) => message.id !== tempId && message.id !== data.message.id);
-        return [...without, data.message].sort(
-          (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id,
-        );
+        return [...without, data.message].sort(byTime);
       });
     } catch {
-      setMessages((current) => current.filter((message) => message.id !== tempId));
-      setDraft(body);
-      setPostError("Couldn't post that. Try again.");
+      putBack("Couldn't post that. Try again.");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function react(message: RoomMessage, emoji: string) {
+    const flip = (current: RoomMessage[]) =>
+      current.map((item) => (item.id === message.id ? { ...item, reactions: toggled(item.reactions, emoji) } : item));
+    setMessages(flip);
+    try {
+      const response = await fetch(`/api/messages/${message.id}/reactions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ emoji }),
+      });
+      if (response.status === 401 || response.status === 409) {
+        onSignedOut();
+        return;
+      }
+      if (!response.ok) {
+        setMessages(flip);
+        setPostError(await errorFrom(response));
+        return;
+      }
+      const data = (await response.json()) as { reactions: Reaction[] };
+      setMessages((current) =>
+        current.map((item) => (item.id === message.id ? { ...item, reactions: data.reactions } : item)),
+      );
+    } catch {
+      setMessages(flip);
+      setPostError("Couldn't add that reaction.");
+    }
+  }
+
+  function toggleMute(name: string) {
+    const key = name.toLowerCase();
+    const next = new Set(muted);
+    const muting = !next.has(key);
+    if (muting) next.add(key);
+    else next.delete(key);
+    setMuted(next);
+    saveMuted(next);
+    setActiveId(null);
+    window.clearTimeout(mutedTimer.current);
+    setMutedNote(muting ? name : "");
+    if (muting) mutedTimer.current = window.setTimeout(() => setMutedNote(""), UNDO_MS);
+  }
+
+  async function toggleAlerts() {
+    if (alerts) {
+      setAlerts(false);
+      saveNotify(false);
+      return;
+    }
+    setAlerts(true);
+    saveNotify(true);
+    // The sound works without permission; the desktop note needs it.
+    playMentionSound();
+    try {
+      if ("Notification" in window && Notification.permission === "default") {
+        await Notification.requestPermission();
+      }
+    } catch {
+      /* sound only */
     }
   }
 
@@ -500,6 +616,8 @@ export function RoomScreen({
     hiddenIds.current.add(id);
     setMessages((current) => current.filter((item) => item.id !== id));
     setUndo(message);
+    setMutedNote("");
+    if (replyTo?.id === id) setReplyTo(null);
     pendingDeletes.current.set(
       id,
       window.setTimeout(() => void commitDelete(id), UNDO_MS),
@@ -538,17 +656,42 @@ export function RoomScreen({
   }
 
   function onDraftKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Escape" && replyTo) {
+      event.preventDefault();
+      setReplyTo(null);
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     if (window.matchMedia("(pointer: coarse)").matches) return;
     event.preventDefault();
     void post();
   }
 
+  // On a touch screen there is no hover, so a tap on a post shows its actions.
+  function onRowClick(event: MouseEvent<HTMLLIElement>, id: number) {
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    if ((event.target as HTMLElement).closest("a, button")) return;
+    setActiveId((current) => (current === id ? null : id));
+  }
+
   const remaining = 280 - lengthOf(draft);
   const canPost = !sending && draft.trim().length > 0 && remaining >= 0;
-
+  const me = username.toLowerCase();
+  const typingNow = typingLine(typing.filter((name) => !muted.has(name.toLowerCase())));
   const solid =
     "rounded-md bg-primary font-semibold text-primary-foreground hover:bg-primary/90 disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100";
+  const rail = (
+    <RoomRail
+      people={online}
+      muted={muted}
+      share={share}
+      alerts={alerts}
+      onToggleAlerts={() => void toggleAlerts()}
+      onMention={mention}
+      onToggleMute={toggleMute}
+      onLeave={() => setLeaveOpen(true)}
+    />
+  );
 
   return (
     <div className="mx-auto grid h-dvh w-full max-w-[1000px] grid-cols-1 lg:grid-cols-[minmax(0,1fr)_15rem]">
@@ -578,14 +721,17 @@ export function RoomScreen({
         ) : null}
 
         <div ref={scroller} onScroll={onScroll} className="room-scroll min-h-0 flex-1 overflow-y-auto">
-          <div className="relative flex min-h-full flex-col justify-end py-3 sm:before:absolute sm:before:inset-y-0 sm:before:left-[214px] sm:before:w-px sm:before:bg-border">
+          <div
+            ref={content}
+            className="relative flex min-h-full flex-col justify-end pt-3 pb-6 sm:before:absolute sm:before:inset-y-0 sm:before:left-[214px] sm:before:w-px sm:before:bg-border"
+          >
             {!ready ? (
               <div aria-hidden="true" className={`space-y-3 px-4 ${TEXT_COLUMN}`}>
                 {["w-3/5", "w-4/5", "w-2/5"].map((width) => (
                   <div key={width} className={`h-3 animate-pulse rounded-sm bg-secondary ${width}`} />
                 ))}
               </div>
-            ) : messages.length === 0 ? (
+            ) : rows.length === 0 ? (
               <p className={`max-w-[640px] px-4 text-[15px] leading-6 text-muted-foreground ${TEXT_COLUMN}`}>
                 {online.length > 1 ? (
                   <>{online.length} people are here and nobody has posted yet. Say hello.</>
@@ -593,7 +739,11 @@ export function RoomScreen({
                   <>
                     You walked in as <span style={{ color: nameColor(username) }}>@{username}</span>. Nobody
                     else is here yet.{" "}
-                    <button type="button" onClick={() => void share.copy()} className="text-foreground underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none">
+                    <button
+                      type="button"
+                      onClick={() => void share.copy()}
+                      className="text-foreground underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none"
+                    >
                       {share.copied ? "Link copied" : "Copy the invite link"}
                     </button>{" "}
                     to bring someone in.
@@ -602,32 +752,62 @@ export function RoomScreen({
               </p>
             ) : (
               <ol className="list-none">
-                {messages.map((message, index) => {
-                  const previous = messages[index - 1];
-                  const gap = previous
-                    ? Date.parse(message.createdAt) - Date.parse(previous.createdAt)
-                    : Number.POSITIVE_INFINITY;
-                  const forMe = !message.mine && mentions(message.body, username);
-                  const continued =
-                    previous !== undefined &&
-                    previous.username === message.username &&
-                    gap >= 0 &&
-                    gap < 3 * 60 * 1000;
-                  const deleteButton =
-                    message.mine && !message.pending ? (
+                {visible.length > 0 ? (
+                  <li className={`px-4 pb-2 text-[13px] leading-6 text-muted-foreground ${TEXT_COLUMN}`}>
+                    {hasEarlier ? (
                       <button
                         type="button"
-                        onClick={() => remove(message)}
-                        aria-label={`Delete your post: ${snippet(message.body)}`}
-                        className="shrink-0 self-start text-[13px] text-muted-foreground underline decoration-transparent underline-offset-4 hover:text-destructive hover:decoration-destructive focus-visible:text-destructive focus-visible:outline-none sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                        onClick={() => void loadEarlier()}
+                        disabled={loadingEarlier}
+                        className="inline-flex min-h-11 items-center text-foreground underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none disabled:text-muted-foreground sm:min-h-6"
                       >
-                        Delete
+                        {loadingEarlier ? "Loading…" : "Load earlier posts"}
                       </button>
-                    ) : null;
+                    ) : (
+                      "The log starts here."
+                    )}
+                  </li>
+                ) : null}
+                {rows.map((row, index) => {
+                  const previous = rows[index - 1];
+                  if (row.kind === "event") {
+                    const { event } = row;
+                    return (
+                      <li
+                        key={event.id}
+                        className={`px-4 pt-1 text-[13px] leading-6 text-muted-foreground sm:items-baseline ${COLUMNS}`}
+                      >
+                        <time dateTime={event.at} className="hidden text-right text-[12px] tabular-nums sm:block">
+                          {clockTime(event.at)}
+                        </time>
+                        <span aria-hidden="true" className="hidden sm:block" />
+                        <p>
+                          <span style={{ color: nameColor(event.username) }}>@{event.username}</span>{" "}
+                          {event.kind === "join" ? "walked in" : "left"}
+                        </p>
+                      </li>
+                    );
+                  }
+                  const { message } = row;
+                  const before = previous?.kind === "post" ? previous.message : undefined;
+                  const gap = before
+                    ? Date.parse(message.createdAt) - Date.parse(before.createdAt)
+                    : Number.POSITIVE_INFINITY;
+                  const answered = message.replyTo ?? null;
+                  const forMe =
+                    !message.mine &&
+                    (mentions(message.body, username) || answered?.username.toLowerCase() === me);
+                  const continued =
+                    before !== undefined && before.username === message.username && gap >= 0 && gap < 3 * 60 * 1000;
+                  const xLink = firstXPostLink(message.body);
+                  const reactions = message.reactions ?? [];
+                  const active = activeId === message.id;
                   return (
                     <li
                       key={message.id}
-                      className={`group px-4 text-[15px] leading-6 transition-colors hover:bg-white/[0.03] sm:items-baseline ${COLUMNS} ${continued ? "" : "pt-3 first:pt-0 sm:pt-2"} ${forMe ? "bg-signal/10 shadow-[inset_2px_0_0_var(--signal)]" : ""}`}
+                      id={`post-${message.id}`}
+                      onClick={(event) => onRowClick(event, message.id)}
+                      className={`group relative px-4 text-[15px] leading-6 transition-colors duration-300 hover:bg-white/[0.03] sm:items-baseline ${COLUMNS} ${continued ? "" : "pt-3 sm:pt-2"} ${forMe ? "bg-signal/10 shadow-[inset_2px_0_0_var(--signal)]" : ""} ${flashId === message.id || active ? "bg-white/[0.07]" : ""}`}
                     >
                       <div className={`${continued ? "hidden" : "flex"} items-baseline gap-2 sm:contents`}>
                         <time
@@ -658,12 +838,90 @@ export function RoomScreen({
                           </button>
                         )}
                       </div>
-                      <div className={`flex min-w-0 gap-3 ${message.pending ? "opacity-60" : ""}`}>
-                        <div className="min-w-0 flex-1">
-                          <MessageText text={message.body} me={username} />
-                        </div>
-                        {deleteButton}
+                      <div className={`min-w-0 ${message.pending ? "opacity-60" : ""}`}>
+                        {answered ? (
+                          <button
+                            type="button"
+                            onClick={() => jumpToPost(answered.id)}
+                            title="Show the post this answers"
+                            className="flex max-w-full items-center gap-1 text-left text-[13px] leading-5 text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+                          >
+                            <CornerDownRight aria-hidden="true" className="size-3 shrink-0" />
+                            <span className="sr-only">Replying to </span>
+                            <span className="shrink-0" style={{ color: nameColor(answered.username) }}>
+                              @{answered.username}
+                            </span>
+                            <span className="truncate">{snippet(answered.body, 70)}</span>
+                          </button>
+                        ) : null}
+                        <MessageText text={message.body} me={username} />
+                        {xLink ? <XPostPreview url={xLink} /> : null}
+                        {reactions.length > 0 ? (
+                          <div className="mt-1 mb-0.5 flex flex-wrap gap-1">
+                            {reactions.map((reaction) => (
+                              <button
+                                key={reaction.emoji}
+                                type="button"
+                                onClick={() => void react(message, reaction.emoji)}
+                                aria-pressed={reaction.mine}
+                                aria-label={`${reaction.emoji} ${reaction.count}${reaction.mine ? ", including yours. Take it back" : ". Add yours"}`}
+                                className={`inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[12px] leading-none tabular-nums hover:border-muted-foreground focus-visible:border-foreground focus-visible:outline-none sm:h-6 ${reaction.mine ? "border-muted-foreground bg-accent" : "border-border"}`}
+                              >
+                                <span aria-hidden="true">{reaction.emoji}</span>
+                                {reaction.count}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
+                      {message.pending ? null : (
+                        <div
+                          className={`absolute top-0 right-3 z-10 flex -translate-y-1/2 items-center rounded-md border border-border bg-popover p-0.5 shadow-[0_4px_16px_rgba(0,0,0,0.5)] ${active ? "" : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100"}`}
+                        >
+                          {REACTIONS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => {
+                                setActiveId(null);
+                                void react(message, emoji);
+                              }}
+                              aria-label={`React with ${emoji} to: ${snippet(message.body)}`}
+                              className="inline-flex size-9 items-center justify-center rounded-sm text-[15px] leading-none hover:bg-accent focus-visible:bg-accent focus-visible:outline-none sm:size-7"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+                          <button
+                            type="button"
+                            onClick={() => startReply(message)}
+                            aria-label={`Reply to @${message.username}: ${snippet(message.body)}`}
+                            className={rowAction}
+                          >
+                            Reply
+                          </button>
+                          {message.mine ? (
+                            <button
+                              type="button"
+                              onClick={() => remove(message)}
+                              aria-label={`Delete your post: ${snippet(message.body)}`}
+                              className={`${rowAction} hover:text-destructive focus-visible:text-destructive`}
+                            >
+                              Delete
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => toggleMute(message.username)}
+                              aria-label={`Mute @${message.username}`}
+                              className={rowAction}
+                            >
+                              Mute
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -681,12 +939,12 @@ export function RoomScreen({
         </div>
 
         <div role="status" aria-live="polite" className="relative z-30 h-0">
-          {undo ? (
-            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md bg-primary py-1 pr-1 pl-3 text-[14px] whitespace-nowrap text-primary-foreground shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-in fade-in slide-in-from-bottom-2">
-              <span>Post deleted</span>
+          {undo || mutedNote ? (
+            <div className="absolute bottom-8 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md bg-primary py-1 pr-1 pl-3 text-[14px] whitespace-nowrap text-primary-foreground shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-in fade-in slide-in-from-bottom-2">
+              <span>{undo ? "Post deleted" : `@${mutedNote} muted`}</span>
               <button
                 type="button"
-                onClick={undoDelete}
+                onClick={() => (undo ? undoDelete() : toggleMute(mutedNote))}
                 className="rounded-sm bg-primary-foreground px-2.5 py-1 font-semibold text-primary hover:bg-primary-foreground/85 focus-visible:ring-2 focus-visible:ring-signal focus-visible:outline-none"
               >
                 Undo
@@ -700,20 +958,48 @@ export function RoomScreen({
             event.preventDefault();
             void post();
           }}
-          className={`shrink-0 border-t border-border px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] transition-colors focus-within:border-muted-foreground sm:pb-3 ${COLUMNS}`}
+          className={`relative shrink-0 border-t border-border px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] transition-colors focus-within:border-muted-foreground sm:pb-3 ${COLUMNS}`}
         >
+          {typingNow ? (
+            <p
+              className={`pointer-events-none absolute inset-x-0 bottom-full truncate bg-background px-4 pb-1 text-[12px] leading-5 text-muted-foreground ${TEXT_COLUMN}`}
+            >
+              {typingNow}
+            </p>
+          ) : null}
           <span className="hidden sm:block" />
           <span
             aria-hidden="true"
-            className="hidden truncate pt-2 text-right text-[15px] leading-6 font-semibold sm:block"
+            className={`hidden truncate text-right text-[15px] leading-6 font-semibold sm:block ${replyTo ? "pt-8" : "pt-2"}`}
             style={{ color: nameColor(username) }}
           >
             @{username}
           </span>
           <div className="min-w-0">
+            {replyTo ? (
+              <p className="flex h-6 items-center gap-1 text-[13px] text-muted-foreground">
+                <CornerDownRight aria-hidden="true" className="size-3 shrink-0" />
+                <span className="shrink-0">Replying to</span>
+                <span className="shrink-0" style={{ color: nameColor(replyTo.username) }}>
+                  @{replyTo.username}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{snippet(replyTo.body, 70)}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplyTo(null);
+                    focusComposer();
+                  }}
+                  aria-label="Stop replying"
+                  className="-mr-2 inline-flex size-9 shrink-0 items-center justify-center rounded-sm hover:text-foreground focus-visible:text-foreground focus-visible:outline-none sm:size-6"
+                >
+                  <X aria-hidden="true" className="size-3.5" />
+                </button>
+              </p>
+            ) : null}
             <div className="flex items-end gap-3">
               <label htmlFor="composer" className="sr-only">
-                Your post
+                {replyTo ? `Your reply to @${replyTo.username}` : "Your post"}
               </label>
               <Textarea
                 id="composer"
@@ -721,10 +1007,12 @@ export function RoomScreen({
                 value={draft}
                 onChange={(event) => {
                   const chars = Array.from(event.target.value);
-                  setDraft(chars.length > 300 ? chars.slice(0, 300).join("") : event.target.value);
+                  const value = chars.length > 300 ? chars.slice(0, 300).join("") : event.target.value;
+                  setDraft(value);
+                  noteTyping(value);
                 }}
                 onKeyDown={onDraftKeyDown}
-                placeholder="Say something"
+                placeholder={replyTo ? "Write a reply" : "Say something"}
                 rows={1}
                 maxLength={2000}
                 className="max-h-40 min-h-10 resize-none rounded-none border-0 bg-transparent! px-0 py-2 text-[16px] leading-6 shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[15px] md:text-[15px] dark:bg-transparent!"
@@ -765,7 +1053,7 @@ export function RoomScreen({
           Here now
           <span className="tabular-nums">{online.length}</span>
         </h2>
-        <RoomRail people={online} share={share} onMention={mention} onLeave={() => setLeaveOpen(true)} />
+        {rail}
       </aside>
 
       <Sheet open={peopleOpen} onOpenChange={setPeopleOpen}>
@@ -775,7 +1063,7 @@ export function RoomScreen({
             <SheetDescription>{online.length} in the room</SheetDescription>
           </SheetHeader>
           <div className="room-scroll min-h-0 flex-1 overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            <RoomRail people={online} share={share} onMention={mention} onLeave={() => setLeaveOpen(true)} />
+            {rail}
           </div>
         </SheetContent>
       </Sheet>

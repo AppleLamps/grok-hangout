@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { isResponse, json, requireRoom } from "@/lib/http";
-import { readFeed } from "@/lib/room";
+import { readEarlier, readFeed } from "@/lib/room";
 
 export async function GET(request: Request) {
   await connection();
@@ -14,6 +14,11 @@ export async function GET(request: Request) {
     afterParam && /^\d{1,15}$/.test(afterParam) && Number.isSafeInteger(Number(afterParam))
       ? Number(afterParam)
       : 0;
+
+  const beforeParam = url.searchParams.get("before");
+  if (beforeParam && /^\d{1,15}$/.test(beforeParam) && Number.isSafeInteger(Number(beforeParam))) {
+    return json(await readEarlier(session.sessionId, Number(beforeParam)));
+  }
 
   const feed = await readFeed(session.sessionId, after, snapshot);
   return json(feed);

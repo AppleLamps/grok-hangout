@@ -1,5 +1,5 @@
 import { sql } from "@/lib/db";
-import type { OnlineUser, RoomMessage } from "@/lib/types";
+import type { OnlineUser, Reaction, RoomMessage } from "@/lib/types";
 
 const HISTORY_LIMIT = 80;
 
@@ -9,7 +9,15 @@ type MessageRow = {
   body: string;
   created_at: unknown;
   mine: unknown;
+  reply_id?: unknown;
+  reply_username?: string | null;
+  reply_body?: string | null;
 };
+
+// A post with the one it answers, if that one still exists.
+const MESSAGE_COLUMNS = `m.id, m.username, m.body, m.created_at, (m.token_hash = $1) as mine,
+  p.id as reply_id, p.username as reply_username, left(p.body, 120) as reply_body`;
+const MESSAGE_FROM = "from messages m left join messages p on p.id = m.reply_to";
 
 function asId(value: unknown) {
   const id = typeof value === "number" ? value : Number(value);
@@ -40,6 +48,11 @@ function toMessage(row: MessageRow): RoomMessage {
     body: row.body,
     createdAt: asIso(row.created_at),
     mine: asBool(row.mine),
+    replyTo:
+      row.reply_id != null && row.reply_username
+        ? { id: asId(row.reply_id), username: row.reply_username, body: row.reply_body ?? "" }
+        : null,
+    reactions: [],
   };
 }
 
@@ -67,11 +80,12 @@ export async function pruneMessages() {
        limit 1
      )`,
   );
+  await sql("delete from reactions where message_id < (select coalesce(min(id), 0) from messages)");
 }
 
 let lastPrune = 0;
 
-export async function claimRateSlot(kind: "join" | "post", subject: string, limit: number) {
+export async function claimRateSlot(kind: "join" | "post" | "react" | "typing" | "preview", subject: string, limit: number) {
   const rows = await sql(
     `with recent as (
        select count(*)::int as n
@@ -155,30 +169,81 @@ export async function suggestName(username: string) {
   return null;
 }
 
+async function reactionsSince(tokenHash: string, firstId: number) {
+  const rows = await sql<{ message_id: unknown; emoji: string; n: unknown; mine: unknown }>(
+    `select message_id, emoji, count(*)::int as n, bool_or(token_hash = $1) as mine
+     from reactions
+     where message_id >= $2
+     group by message_id, emoji
+     order by min(created_at) asc`,
+    [tokenHash, firstId],
+  );
+  const byMessage = new Map<number, Reaction[]>();
+  for (const row of rows) {
+    const id = asId(row.message_id);
+    const list = byMessage.get(id) ?? [];
+    list.push({ emoji: row.emoji, count: asCount(row.n), mine: asBool(row.mine) });
+    byMessage.set(id, list);
+  }
+  return byMessage;
+}
+
+async function withReactions(tokenHash: string, messages: RoomMessage[]) {
+  if (messages.length === 0) return messages;
+  const reactions = await reactionsSince(tokenHash, messages[0].id);
+  return messages.map((message) => ({ ...message, reactions: reactions.get(message.id) ?? [] }));
+}
+
+async function hasEarlierThan(id: number) {
+  const rows = await sql("select 1 from messages where id < $1 limit 1", [id]);
+  return rows.length > 0;
+}
+
+// The page of posts that came before `before`, oldest first.
+export async function readEarlier(tokenHash: string, before: number) {
+  const rows = await sql<MessageRow>(
+    `select * from (
+       select ${MESSAGE_COLUMNS}
+       ${MESSAGE_FROM}
+       where m.id < $2
+       order by m.id desc
+       limit $3
+     ) page
+     order by id asc`,
+    [tokenHash, before, HISTORY_LIMIT],
+  );
+  const messages = await withReactions(tokenHash, rows.map(toMessage));
+  return {
+    messages,
+    hasEarlier: messages.length > 0 ? await hasEarlierThan(messages[0].id) : false,
+  };
+}
+
 export async function readFeed(tokenHash: string, after: number, snapshot: boolean) {
-  const messages = snapshot
+  const rows = snapshot
     ? await sql<MessageRow>(
-        `select id, username, body, created_at, mine
-         from (
-           select id, username, body, created_at, (token_hash = $1) as mine
-           from messages
-           order by id desc
+        `select * from (
+           select ${MESSAGE_COLUMNS}
+           ${MESSAGE_FROM}
+           order by m.id desc
            limit $2
          ) recent
          order by id asc`,
         [tokenHash, HISTORY_LIMIT],
       )
     : await sql<MessageRow>(
-        `select id, username, body, created_at, (token_hash = $1) as mine
-         from messages
-         where id > $2
-         order by id asc
+        `select ${MESSAGE_COLUMNS}
+         ${MESSAGE_FROM}
+         where m.id > $2
+         order by m.id asc
          limit 100`,
         [tokenHash, after],
       );
+  const messages = await withReactions(tokenHash, rows.map(toMessage));
 
-  const online = await sql<{ username: string; you: unknown }>(
-    `select username, (token_hash = $1) as you
+  const online = await sql<{ username: string; you: unknown; typing: unknown }>(
+    `select username, (token_hash = $1) as you,
+       (typing_at is not null and typing_at > now() - interval '6 seconds') as typing
      from sessions
      where last_seen > now() - interval '35 seconds'
      order by (token_hash = $1) desc, lower(username) asc
@@ -187,14 +252,39 @@ export async function readFeed(tokenHash: string, after: number, snapshot: boole
   );
 
   return {
-    messages: messages.map(toMessage),
+    messages,
     online: online.map(
       (row): OnlineUser => ({
         username: row.username,
         you: asBool(row.you),
       }),
     ),
+    typing: online.filter((row) => asBool(row.typing) && !asBool(row.you)).map((row) => row.username),
+    hasEarlier: snapshot && messages.length > 0 ? await hasEarlierThan(messages[0].id) : false,
   };
+}
+
+export async function setTyping(sessionId: string, typing: boolean) {
+  await sql(`update sessions set typing_at = ${typing ? "now()" : "null"} where token_hash = $1`, [sessionId]);
+}
+
+// Adds the reaction, or takes it back if this person already gave it.
+export async function toggleReaction(tokenHash: string, messageId: number, emoji: string) {
+  const exists = await sql("select 1 from messages where id = $1", [messageId]);
+  if (!exists[0]) return null;
+  const removed = await sql(
+    "delete from reactions where message_id = $1 and token_hash = $2 and emoji = $3 returning 1",
+    [messageId, tokenHash, emoji],
+  );
+  if (!removed[0]) {
+    await sql(
+      `insert into reactions (message_id, token_hash, emoji) values ($1, $2, $3)
+       on conflict do nothing`,
+      [messageId, tokenHash, emoji],
+    );
+  }
+  const reactions = await reactionsSince(tokenHash, messageId);
+  return reactions.get(messageId) ?? [];
 }
 
 export async function recentPostCount(sessionId: string, username: string) {
@@ -216,15 +306,21 @@ export async function recentPostCount(sessionId: string, username: string) {
   };
 }
 
-export async function insertMessage(tokenHash: string, username: string, body: string) {
-  const rows = await sql<MessageRow>(
-    `insert into messages (token_hash, username, body)
-     values ($1, $2, $3)
-     returning id, username, body, created_at, true as mine`,
-    [tokenHash, username, body],
+export async function insertMessage(tokenHash: string, username: string, body: string, replyTo: number | null) {
+  const inserted = await sql<{ id: unknown }>(
+    `insert into messages (token_hash, username, body, reply_to)
+     values ($1, $2, $3, (select id from messages where id = $4))
+     returning id`,
+    [tokenHash, username, body, replyTo],
   );
+  if (!inserted[0]) throw new Error("insert failed");
+  const rows = await sql<MessageRow>(`select ${MESSAGE_COLUMNS} ${MESSAGE_FROM} where m.id = $2`, [
+    tokenHash,
+    asId(inserted[0].id),
+  ]);
   const row = rows[0];
   if (!row) throw new Error("insert failed");
+  await setTyping(tokenHash, false);
   return toMessage(row);
 }
 
@@ -233,5 +329,6 @@ export async function deleteOwnMessage(tokenHash: string, id: number) {
     "delete from messages where id = $1 and token_hash = $2 returning id",
     [id, tokenHash],
   );
+  if (rows[0]) await sql("delete from reactions where message_id = $1", [id]);
   return Boolean(rows[0]);
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { nameColor } from "@/lib/name-color";
+import { xPostFrom } from "@/lib/text";
 
 const URL_RE = /https?:\/\/[^\s<]+/gi;
 // Same characters as a room name. Must not follow a letter, digit or
@@ -53,6 +54,15 @@ function safeHttpUrl(href: string) {
   } catch {
     return false;
   }
+}
+
+// The first link in a post that points at a post on X.
+export function firstXPostLink(text: string) {
+  for (const match of text.matchAll(URL_RE)) {
+    const { href } = splitTrailing(match[0]);
+    if (xPostFrom(href)) return href;
+  }
+  return null;
 }
 
 export function MessageText({ text, me }: { text: string; me?: string }) {
