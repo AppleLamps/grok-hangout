@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { headers } from "next/headers";
+import { publicOrigin } from "@/lib/origin";
 import { connection } from "next/server";
 import type { Metadata } from "next";
 import { Hangout } from "@/components/hangout";
@@ -9,14 +9,10 @@ const description = "A live room for people from X. Pick a name and walk in. No 
 const imageAlt = "The Hangout, a live room. Pick a name and walk in.";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const headerList = await headers();
-  const host = (headerList.get("x-forwarded-host") ?? headerList.get("host") ?? "")
-    .split(",")[0]
-    .trim();
-  const forwarded = headerList.get("x-forwarded-proto") ?? "";
-  const proto = forwarded === "http" || forwarded === "https" ? forwarded : "https";
-  const safeHost = /^[a-zA-Z0-9.:-]+$/.test(host) ? host : "";
-  const metadataBase = safeHost ? new URL(`${proto}://${safeHost}`) : undefined;
+  // Links in previews must point where people can open them, so an address
+  // that might not be public is left out (see publicOrigin).
+  const origin = await publicOrigin();
+  const metadataBase = origin ? new URL(origin) : undefined;
   return {
     metadataBase,
     title,
