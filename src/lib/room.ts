@@ -134,6 +134,27 @@ export async function enterRoom(sessionId: string, username: string) {
   return mine[0] ? ("ok" as const) : ("taken" as const);
 }
 
+async function nameInUse(username: string) {
+  const rows = await sql<{ username: string }>(
+    `select username from sessions
+     where lower(username) = lower($1)
+       and last_seen > now() - interval '35 seconds'
+     limit 1`,
+    [username],
+  );
+  return rows.length > 0;
+}
+
+export async function suggestName(username: string) {
+  const tries = ["2", "3", "_x", "4", "5"];
+  for (let i = 0; i < 3; i += 1) tries.push(String(10 + Math.floor(Math.random() * 90)));
+  for (const suffix of tries) {
+    const candidate = username.slice(0, 15 - suffix.length) + suffix;
+    if (!(await nameInUse(candidate))) return candidate;
+  }
+  return null;
+}
+
 export async function readFeed(tokenHash: string, after: number, snapshot: boolean) {
   const messages = snapshot
     ? await sql<MessageRow>(

@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { XMark } from "@/components/x-mark";
 
-async function errorFrom(response: Response) {
+async function problemFrom(response: Response) {
   try {
-    const data = (await response.json()) as { error?: unknown };
-    if (typeof data.error === "string") return data.error;
+    const data = (await response.json()) as { error?: unknown; suggestion?: unknown };
+    return {
+      error: typeof data.error === "string" ? data.error : "The room didn't answer. Try again.",
+      suggestion: typeof data.suggestion === "string" ? data.suggestion : "",
+    };
   } catch {
-    /* ignore */
+    return { error: "The room didn't answer. Try again.", suggestion: "" };
   }
-  return "The room didn't answer. Try again.";
 }
 
 export function JoinScreen({
@@ -24,7 +26,9 @@ export function JoinScreen({
 }) {
   const [name, setName] = useState("");
   const [error, setError] = useState(notice ?? "");
+  const [suggestion, setSuggestion] = useState("");
   const [pending, setPending] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("hangout-name");
@@ -33,11 +37,18 @@ export function JoinScreen({
     return () => window.clearTimeout(id);
   }, []);
 
+  const badChars = /[^A-Za-z0-9_]/.test(name);
+  const hint = badChars
+    ? "Only letters, numbers, and underscores."
+    : "Letters, numbers, and underscores. It isn't checked against X.";
+  const invalid = Boolean(error) || badChars;
+
   async function join(event: FormEvent) {
     event.preventDefault();
     if (pending) return;
     setPending(true);
     setError("");
+    setSuggestion("");
     try {
       const response = await fetch("/api/session", {
         method: "POST",
@@ -45,19 +56,13 @@ export function JoinScreen({
         body: JSON.stringify({ username: name }),
       });
       if (!response.ok) {
-        setError(await errorFrom(response));
+        const problem = await problemFrom(response);
+        setError(problem.error);
+        setSuggestion(problem.suggestion);
+        field.current?.focus();
         return;
       }
       const named = (await response.json()) as { username?: string };
-      const room = await fetch("/api/feed?snapshot=1", { cache: "no-store" });
-      if (room.status === 409) {
-        setError(await errorFrom(room));
-        return;
-      }
-      if (!room.ok) {
-        setError("Couldn't enter the room. Try again.");
-        return;
-      }
       const username = named.username ?? name.trim().replace(/^@+/, "");
       localStorage.setItem("hangout-name", username);
       onJoined(username);
@@ -81,34 +86,67 @@ export function JoinScreen({
           <label htmlFor="name" className="text-[15px] font-bold">
             Name
           </label>
-          <div className="mt-2 flex h-[58px] items-center rounded-md border border-[#333639] bg-black px-3 focus-within:border-[#1d9bf0] focus-within:ring-1 focus-within:ring-[#1d9bf0]">
+          <div
+            className={`mt-2 flex h-[58px] items-center rounded-md border bg-black px-3 focus-within:ring-1 ${
+              invalid
+                ? "border-[#f4212e] focus-within:border-[#f4212e] focus-within:ring-[#f4212e]"
+                : "border-[#333639] focus-within:border-[#1d9bf0] focus-within:ring-[#1d9bf0]"
+            }`}
+          >
             <span className="text-[17px] text-[#71767b]">@</span>
             <Input
               id="name"
+              ref={field}
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                // The @ is already shown in front of the field.
+                setName(event.target.value.trim().replace(/^@+/, "").slice(0, 15));
+                setError("");
+                setSuggestion("");
+              }}
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
               autoComplete="username"
               maxLength={16}
               placeholder="yourname"
-              aria-invalid={Boolean(error)}
-              aria-describedby="name-hint"
+              aria-invalid={invalid}
+              aria-describedby={error ? "name-hint name-error" : "name-hint"}
               className="h-12 border-0 bg-transparent! px-2 text-[17px] shadow-none ring-0 focus-visible:ring-0 aria-invalid:border-0 aria-invalid:ring-0 md:text-[17px] dark:bg-transparent! dark:aria-invalid:ring-0"
             />
           </div>
-          <p id="name-hint" className="mt-2 text-[13px] leading-5 text-[#71767b]">
-            Letters, numbers, and underscores. It isn&apos;t checked against X.
+          <p
+            id="name-hint"
+            className={`mt-2 flex justify-between gap-3 text-[13px] leading-5 ${badChars ? "text-[#f4212e]" : "text-[#71767b]"}`}
+          >
+            <span>{hint}</span>
+            {name.length > 0 ? <span className="tabular-nums text-[#71767b]">{name.length}/15</span> : null}
           </p>
           {error ? (
-            <p role="alert" className="mt-2 text-[13px] leading-5 text-[#f4212e]">
+            <p id="name-error" role="alert" className="mt-2 text-[13px] leading-5 text-[#f4212e]">
               {error}
+              {suggestion ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName(suggestion);
+                      setError("");
+                      setSuggestion("");
+                      field.current?.focus();
+                    }}
+                    className="font-bold text-[#1d9bf0] underline-offset-2 hover:underline"
+                  >
+                    Try @{suggestion}
+                  </button>
+                </>
+              ) : null}
             </p>
           ) : null}
           <Button
             type="submit"
-            disabled={pending || name.trim().length === 0}
+            disabled={pending || name.trim().length === 0 || badChars}
             className="mt-5 h-[52px] w-full rounded-full bg-[#e7e9ea] text-[17px] font-bold text-[#0f1419] hover:bg-[#d7dbdc] disabled:bg-[#2f3336] disabled:text-[#71767b] disabled:opacity-100"
           >
             {pending ? "Joining…" : "Join"}
