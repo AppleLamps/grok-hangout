@@ -4,7 +4,9 @@ import { connection } from "next/server";
 import type { Metadata } from "next";
 import { Hangout } from "@/components/hangout";
 
+const title = "The Hangout";
 const description = "A live room for people from X. Pick a name and walk in. No account.";
+const imageAlt = "The Hangout, a live room. Pick a name and walk in.";
 
 export async function generateMetadata(): Promise<Metadata> {
   const headerList = await headers();
@@ -14,19 +16,25 @@ export async function generateMetadata(): Promise<Metadata> {
   const forwarded = headerList.get("x-forwarded-proto") ?? "";
   const proto = forwarded === "http" || forwarded === "https" ? forwarded : "https";
   const safeHost = /^[a-zA-Z0-9.:-]+$/.test(host) ? host : "";
+  const metadataBase = safeHost ? new URL(`${proto}://${safeHost}`) : undefined;
   return {
-    metadataBase: safeHost ? new URL(`${proto}://${safeHost}`) : undefined,
-    title: "The Hangout",
+    metadataBase,
+    title,
     description,
+    alternates: metadataBase ? { canonical: metadataBase.toString() } : undefined,
     openGraph: {
-      title: "The Hangout",
+      title,
       description,
       type: "website",
+      siteName: title,
+      url: metadataBase?.toString(),
+      images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: imageAlt }],
     },
     twitter: {
       card: "summary_large_image",
-      title: "The Hangout",
+      title,
       description,
+      images: [{ url: "/twitter-image", width: 1200, height: 630, alt: imageAlt }],
     },
   };
 }

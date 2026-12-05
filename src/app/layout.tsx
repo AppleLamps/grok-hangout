@@ -21,6 +21,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "The Hangout",
     description,
+    images: [{ url: "/twitter-image", width: 1200, height: 630, alt: description }],
   },
 };
 
