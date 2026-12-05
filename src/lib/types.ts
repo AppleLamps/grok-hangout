@@ -33,6 +33,9 @@ export type FeedPayload = {
   online: OnlineUser[];
   typing: string[];
   hasEarlier: boolean;
+  // The server's clock, and ids of posts deleted in the last few minutes.
+  now: string;
+  deleted: number[];
 };
 
 export type XPreview = {
