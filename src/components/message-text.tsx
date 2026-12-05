@@ -1,6 +1,38 @@
 import type { ReactNode } from "react";
 
 const URL_RE = /https?:\/\/[^\s<]+/gi;
+// Same characters as a room name. Must not follow a letter, digit or
+// underscore, so emails like me@example.com aren't mentions.
+const MENTION_RE = /(?<![A-Za-z0-9_])@([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_])/g;
+
+export function mentions(text: string, username: string) {
+  const target = username.toLowerCase();
+  for (const match of text.matchAll(MENTION_RE)) {
+    if (match[1].toLowerCase() === target) return true;
+  }
+  return false;
+}
+
+function withMentions(text: string, me: string | undefined, keyBase: number) {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(MENTION_RE)) {
+    const start = match.index ?? 0;
+    if (start > last) parts.push(text.slice(last, start));
+    const isMe = me !== undefined && match[1].toLowerCase() === me.toLowerCase();
+    parts.push(
+      <span
+        key={`m-${keyBase}-${start}`}
+        className={isMe ? "rounded bg-[#ffd400]/15 px-0.5 font-bold text-[#ffd400]" : "text-[#1d9bf0]"}
+      >
+        {match[0]}
+      </span>,
+    );
+    last = start + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
 
 function splitTrailing(raw: string) {
   let href = raw;
@@ -21,13 +53,13 @@ function safeHttpUrl(href: string) {
   }
 }
 
-export function MessageText({ text }: { text: string }) {
+export function MessageText({ text, me }: { text: string; me?: string }) {
   const parts: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(URL_RE)) {
     const raw = match[0];
     const start = match.index ?? 0;
-    if (start > last) parts.push(text.slice(last, start));
+    if (start > last) parts.push(...withMentions(text.slice(last, start), me, last));
     const { href, trail } = splitTrailing(raw);
     if (safeHttpUrl(href)) {
       parts.push(
@@ -47,6 +79,6 @@ export function MessageText({ text }: { text: string }) {
     }
     last = start + raw.length;
   }
-  if (last < text.length) parts.push(text.slice(last));
+  if (last < text.length) parts.push(...withMentions(text.slice(last), me, last));
   return <p className="whitespace-pre-wrap break-words text-[15px] leading-5">{parts}</p>;
 }

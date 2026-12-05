@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
-import { Check, Link2, LogOut } from "lucide-react";
+import { ArrowDown, Check, Link2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -13,7 +13,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Avatar } from "@/components/avatar";
-import { MessageText } from "@/components/message-text";
+import { MessageText, mentions } from "@/components/message-text";
 import { XMark } from "@/components/x-mark";
 import { lengthOf } from "@/lib/text";
 import { formatAge } from "@/lib/time";
@@ -29,19 +29,40 @@ async function errorFrom(response: Response) {
   return "Something went wrong. Try again.";
 }
 
-function PeopleList({ people }: { people: OnlineUser[] }) {
+function PeopleList({
+  people,
+  onMention,
+}: {
+  people: OnlineUser[];
+  onMention: (username: string) => void;
+}) {
   if (people.length === 0) {
     return <p className="px-4 py-3 text-[15px] text-[#71767b]">Just you right now.</p>;
   }
   return (
     <ul>
       {people.map((person, index) => (
-        <li key={`${person.username}-${index}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-white/[0.03]">
-          <Avatar name={person.username} size={40} />
-          <div className="min-w-0">
-            <p className="truncate text-[15px] font-bold">@{person.username}</p>
-            {person.you ? <p className="text-[13px] text-[#71767b]">You</p> : null}
-          </div>
+        <li key={`${person.username}-${index}`}>
+          {person.you ? (
+            <div className="flex items-center gap-3 px-4 py-3">
+              <Avatar name={person.username} size={40} />
+              <div className="min-w-0">
+                <p className="truncate text-[15px] font-bold">@{person.username}</p>
+                <p className="text-[13px] text-[#71767b]">You</p>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onMention(person.username)}
+              title={`Mention @${person.username}`}
+              className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] focus-visible:bg-white/[0.06] focus-visible:outline-none"
+            >
+              <Avatar name={person.username} size={40} />
+              <span className="min-w-0 truncate text-[15px] font-bold">@{person.username}</span>
+              <span className="sr-only">, mention in your post</span>
+            </button>
+          )}
         </li>
       ))}
     </ul>
@@ -96,6 +117,24 @@ function useCopyLink() {
     }
   }
   return { copied, copy };
+}
+
+function xIntentUrl() {
+  const params = new URLSearchParams({
+    text: "Come hang out. No account, just pick a name.",
+    url: window.location.origin,
+  });
+  return `https://x.com/intent/post?${params}`;
+}
+
+const DRAFT_KEY = "hangout-draft";
+
+function readDraft() {
+  try {
+    return typeof window === "undefined" ? "" : (sessionStorage.getItem(DRAFT_KEY) ?? "");
+  } catch {
+    return "";
+  }
 }
 
 function byTime(a: RoomMessage, b: RoomMessage) {
@@ -157,7 +196,7 @@ export function RoomScreen({
 }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(readDraft);
   const [postError, setPostError] = useState("");
   const [feedError, setFeedError] = useState("");
   const [live, setLive] = useState(true);
@@ -166,13 +205,14 @@ export function RoomScreen({
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [undo, setUndo] = useState<RoomMessage | null>(null);
-  const [unseen, setUnseen] = useState(false);
+  const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [unread, setUnread] = useState(0);
   const knownIds = useRef<Set<number> | null>(null);
   const share = useCopyLink();
   const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const previousCount = useRef(0);
   const leaving = useRef(false);
@@ -280,9 +320,7 @@ export function RoomScreen({
     if (!element || !grew) return;
     if (stick.current) {
       element.scrollTop = element.scrollHeight;
-      setUnseen(false);
-    } else {
-      setUnseen(true);
+      setUnseen(0);
     }
   }, [messages]);
 
@@ -296,16 +334,31 @@ export function RoomScreen({
     const arrived = messages.filter((message) => !message.mine && message.id > 0 && !known.has(message.id));
     if (arrived.length === 0) return;
     const latest = arrived[arrived.length - 1];
+    const mentioned = arrived.filter((message) => mentions(message.body, username));
+    const scrolledAway = !stick.current;
     const id = window.setTimeout(() => {
+      const last = mentioned[mentioned.length - 1];
       setAnnouncement(
-        arrived.length === 1
-          ? `${latest.username}: ${latest.body}`
-          : `${arrived.length} new posts. Latest from ${latest.username}: ${latest.body}`,
+        last
+          ? `${last.username} mentioned you: ${last.body}`
+          : arrived.length === 1
+            ? `${latest.username}: ${latest.body}`
+            : `${arrived.length} new posts. Latest from ${latest.username}: ${latest.body}`,
       );
       if (document.hidden) setUnread((count) => count + arrived.length);
+      if (scrolledAway) setUnseen((count) => count + arrived.length);
     }, 0);
     return () => window.clearTimeout(id);
-  }, [messages, ready]);
+  }, [messages, ready, username]);
+
+  useEffect(() => {
+    try {
+      if (draft) sessionStorage.setItem(DRAFT_KEY, draft);
+      else sessionStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* storage blocked: the draft just won't survive a reload */
+    }
+  }, [draft]);
 
   useEffect(() => {
     document.title = unread > 0 ? `(${unread}) The Hangout` : "The Hangout";
@@ -329,7 +382,7 @@ export function RoomScreen({
     if (!element) return;
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     stick.current = distance < 80;
-    if (stick.current) setUnseen(false);
+    if (stick.current) setUnseen(0);
   }
 
   function jumpToLatest() {
@@ -337,7 +390,23 @@ export function RoomScreen({
     if (!element) return;
     stick.current = true;
     element.scrollTop = element.scrollHeight;
-    setUnseen(false);
+    setUnseen(0);
+  }
+
+  function mention(name: string) {
+    setPeopleOpen(false);
+    const element = composer.current;
+    const start = element?.selectionStart ?? draft.length;
+    const end = element?.selectionEnd ?? draft.length;
+    const before = draft.slice(0, start);
+    const after = draft.slice(end);
+    const tag = `${before && !/\s$/.test(before) ? " " : ""}@${name} `;
+    setDraft(before + tag + after);
+    const caret = before.length + tag.length;
+    window.requestAnimationFrame(() => {
+      composer.current?.focus();
+      composer.current?.setSelectionRange(caret, caret);
+    });
   }
 
   async function post() {
@@ -438,6 +507,11 @@ export function RoomScreen({
 
   async function leave() {
     leaving.current = true;
+    try {
+      sessionStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* ignore */
+    }
     setLeaveOpen(false);
     setPeopleOpen(false);
     await Promise.all([...pendingDeletes.current.keys()].map((id) => commitDelete(id)));
@@ -475,6 +549,16 @@ export function RoomScreen({
           {share.copied ? <Check className="size-6 text-[#00ba7c]" /> : <Link2 className="size-6" />}
           <span className="hidden xl:inline">{share.copied ? "Copied" : "Invite people"}</span>
           <span className="sr-only xl:hidden">{share.copied ? "Link copied" : "Copy the room link"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
+          title="Post the room link on X"
+          className="flex w-fit items-center gap-4 self-center rounded-full px-3 py-3 text-xl transition-colors hover:bg-[#181818] focus-visible:ring-2 focus-visible:ring-[#1d9bf0] focus-visible:outline-none xl:self-start xl:pr-6"
+        >
+          <XMark className="size-6" />
+          <span className="hidden xl:inline">Post to X</span>
+          <span className="sr-only xl:hidden">Post the room link on X</span>
         </button>
         <div className="mt-auto mb-3 flex flex-col items-center gap-1 xl:items-stretch">
           <div className="flex items-center gap-3 rounded-full p-1.5 xl:px-3 xl:py-2" title={`You are @${username}`}>
@@ -576,6 +660,7 @@ export function RoomScreen({
               {messages.map((message, index) => {
                 const previous = messages[index - 1];
                 const gap = previous ? Date.parse(message.createdAt) - Date.parse(previous.createdAt) : Number.POSITIVE_INFINITY;
+                const forMe = !message.mine && mentions(message.body, username);
                 const continued =
                   previous !== undefined &&
                   previous.username === message.username &&
@@ -584,7 +669,7 @@ export function RoomScreen({
                 return (
                   <li
                     key={message.id}
-                    className={`group mx-2 rounded-xl px-2 transition-colors hover:bg-white/[0.04] ${continued ? "pb-1.5" : "py-2.5"} ${message.mine ? "bg-[#1d9bf0]/[0.06]" : ""}`}
+                    className={`group mx-2 rounded-xl px-2 transition-colors hover:bg-white/[0.04] ${continued ? "pb-1.5" : "py-2.5"} ${message.mine ? "bg-[#1d9bf0]/[0.06]" : ""} ${forMe ? "bg-[#ffd400]/[0.07] shadow-[inset_3px_0_0_#ffd400]" : ""}`}
                   >
                     <div className="flex gap-3">
                       {continued ? (
@@ -601,7 +686,18 @@ export function RoomScreen({
                       <div className="min-w-0 flex-1">
                         {continued ? null : (
                           <div className="flex items-baseline gap-1">
-                            <span className="truncate text-[15px] font-bold">@{message.username}</span>
+                            {message.mine ? (
+                              <span className="truncate text-[15px] font-bold">@{message.username}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => mention(message.username)}
+                                title={`Mention @${message.username}`}
+                                className="truncate text-[15px] font-bold hover:underline focus-visible:underline focus-visible:outline-none"
+                              >
+                                @{message.username}
+                              </button>
+                            )}
                             <time
                               dateTime={message.createdAt}
                               title={new Date(message.createdAt).toLocaleString()}
@@ -623,7 +719,7 @@ export function RoomScreen({
                         )}
                         <div className={`flex gap-3 ${message.pending ? "opacity-60" : ""}`}>
                           <div className="min-w-0 flex-1">
-                            <MessageText text={message.body} />
+                            <MessageText text={message.body} me={username} />
                           </div>
                           {continued && message.mine && !message.pending ? (
                             <button
@@ -641,14 +737,15 @@ export function RoomScreen({
                   </li>
                 );
               })}
-              {unseen ? (
+              {unseen > 0 ? (
                 <li className="sticky bottom-3 z-10 flex list-none justify-center">
                   <Button
                     type="button"
                     onClick={jumpToLatest}
                     className="h-8 rounded-full bg-[#1d9bf0] px-4 text-[14px] font-bold text-white shadow-lg hover:bg-[#1a8cd8]"
                   >
-                    New posts
+                    <ArrowDown className="mr-1 size-4" />
+                    {unseen === 1 ? "1 new post" : `${unseen} new posts`}
                   </Button>
                 </li>
               ) : null}
@@ -688,6 +785,7 @@ export function RoomScreen({
             </label>
             <Textarea
               id="composer"
+              ref={composer}
               value={draft}
               onChange={(event) => {
                 const chars = Array.from(event.target.value);
@@ -743,7 +841,7 @@ export function RoomScreen({
               {online.length}
             </span>
           </h2>
-          <PeopleList people={online} />
+          <PeopleList people={online} onMention={mention} />
         </section>
         <RoomNotes />
       </aside>
@@ -757,7 +855,7 @@ export function RoomScreen({
             <SheetTitle className="text-[20px] font-extrabold">Here now</SheetTitle>
             <SheetDescription>{online.length} in the room</SheetDescription>
           </SheetHeader>
-          <PeopleList people={online} />
+          <PeopleList people={online} onMention={mention} />
           <div className="px-4">
             <RoomNotes />
           </div>
@@ -769,6 +867,15 @@ export function RoomScreen({
             >
               {share.copied ? <Check className="mr-1 size-4" /> : <Link2 className="mr-1 size-4" />}
               {share.copied ? "Link copied" : "Invite people"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => window.open(xIntentUrl(), "_blank", "noopener,noreferrer")}
+              className="h-11 w-full rounded-full border border-[#536471] text-[15px] font-bold text-[#e7e9ea] hover:bg-[#181818]"
+            >
+              <XMark className="mr-1 size-4" />
+              Post to X
             </Button>
             <Button
               type="button"
