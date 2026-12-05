@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     return json({ error: "Slow down a little." }, 429);
   }
 
-  const message = await insertMessage(session.sessionId, session.username, parsed.value, replyTo);
+  const message = await insertMessage(session.sessionId, session.username, parsed.value, replyTo, session.agent);
   await pruneMessages();
   return json({ message }, 201);
 }

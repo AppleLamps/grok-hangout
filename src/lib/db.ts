@@ -74,6 +74,8 @@ const schema = [
   "alter table messages add column if not exists reacted_at timestamptz",
   "create index if not exists messages_reacted_at_idx on messages (reacted_at) where reacted_at is not null",
   "create index if not exists messages_created_at_idx on messages (created_at desc)",
+  "alter table sessions add column if not exists agent boolean not null default false",
+  "alter table messages add column if not exists agent boolean not null default false",
 ];
 
 export async function sql<T = Record<string, unknown>>(

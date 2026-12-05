@@ -13,13 +13,14 @@ type MessageRow = {
   body: string;
   created_at: unknown;
   mine: unknown;
+  agent?: unknown;
   reply_id?: unknown;
   reply_username?: string | null;
   reply_body?: string | null;
 };
 
 // A post with the one it answers, if that one still exists.
-const MESSAGE_COLUMNS = `m.id, m.username, m.body, m.created_at, (m.token_hash = $1) as mine,
+const MESSAGE_COLUMNS = `m.id, m.username, m.body, m.created_at, (m.token_hash = $1) as mine, m.agent,
   p.id as reply_id, p.username as reply_username, left(p.body, 120) as reply_body`;
 const MESSAGE_FROM = "from messages m left join messages p on p.id = m.reply_to";
 
@@ -52,6 +53,7 @@ function toMessage(row: MessageRow): RoomMessage {
     body: row.body,
     createdAt: asIso(row.created_at),
     mine: asBool(row.mine),
+    ...(asBool(row.agent) ? { agent: true } : {}),
     replyTo:
       row.reply_id != null && row.reply_username
         ? { id: asId(row.reply_id), username: row.reply_username, body: row.reply_body ?? "" }
@@ -118,7 +120,7 @@ export async function revokeSession(sessionId: string) {
   await sql("delete from sessions where token_hash = $1", [sessionId]);
 }
 
-export async function enterRoom(sessionId: string, username: string) {
+export async function enterRoom(sessionId: string, username: string, agent = false) {
   if (Date.now() - lastPrune > 30_000) {
     lastPrune = Date.now();
     await pruneSessions();
@@ -132,17 +134,18 @@ export async function enterRoom(sessionId: string, username: string) {
   // The name has one row. Take it if it is free, or if whoever held it has gone
   // quiet; their session then has no row and gets "taken" when it comes back.
   const claimed = await sql<{ token_hash: string }>(
-    `insert into sessions (token_hash, username)
-     values ($1, $2)
+    `insert into sessions (token_hash, username, agent)
+     values ($1, $2, $3)
      on conflict ((lower(username))) do update
        set token_hash = excluded.token_hash,
+           agent = excluded.agent,
            username = excluded.username,
            created_at = now(),
            last_seen = now(),
            typing_at = null
        where sessions.last_seen <= now() - interval '35 seconds'
      returning token_hash`,
-    [sessionId, username],
+    [sessionId, username, agent],
   );
   if (claimed[0]?.token_hash === sessionId) {
     await noteJoin(username);
@@ -309,8 +312,8 @@ export async function readFeed(tokenHash: string, query: FeedQuery): Promise<Fee
     reacted = ids.map((id) => ({ id, reactions: reactions.get(id) ?? [] }));
   }
 
-  const people = await sql<{ username: string; you: unknown; typing: unknown; here: unknown }>(
-    `select username, (token_hash = $1) as you, count(*) over ()::int as here,
+  const people = await sql<{ username: string; you: unknown; agent: unknown; typing: unknown; here: unknown }>(
+    `select username, (token_hash = $1) as you, agent, count(*) over ()::int as here,
        (typing_at is not null and typing_at > now() - interval '6 seconds') as typing
      from sessions
      where last_seen > now() - interval '35 seconds'
@@ -318,9 +321,11 @@ export async function readFeed(tokenHash: string, query: FeedQuery): Promise<Fee
      limit 200`,
     [tokenHash],
   );
-  const online = people.map((row): OnlineUser => ({ username: row.username, you: asBool(row.you) }));
+  const online = people.map(
+    (row): OnlineUser => ({ username: row.username, you: asBool(row.you), ...(asBool(row.agent) ? { agent: true } : {}) }),
+  );
   const roster = createHash("sha1")
-    .update(online.map((person) => `${person.you ? "*" : ""}${person.username}`).join("\n"))
+    .update(online.map((person) => `${person.you ? "*" : ""}${person.agent ? "~" : ""}${person.username}`).join("\n"))
     .digest("base64url")
     .slice(0, 16);
 
@@ -396,12 +401,18 @@ export async function recentPostCount(sessionId: string, username: string) {
   };
 }
 
-export async function insertMessage(tokenHash: string, username: string, body: string, replyTo: number | null) {
+export async function insertMessage(
+  tokenHash: string,
+  username: string,
+  body: string,
+  replyTo: number | null,
+  agent = false,
+) {
   const inserted = await sql<{ id: unknown }>(
-    `insert into messages (token_hash, username, body, reply_to)
-     values ($1, $2, $3, (select id from messages where id = $4))
+    `insert into messages (token_hash, username, body, reply_to, agent)
+     values ($1, $2, $3, (select id from messages where id = $4), $5)
      returning id`,
-    [tokenHash, username, body, replyTo],
+    [tokenHash, username, body, replyTo, agent],
   );
   if (!inserted[0]) throw new Error("insert failed");
   const rows = await sql<MessageRow>(`select ${MESSAGE_COLUMNS} ${MESSAGE_FROM} where m.id = $2`, [
