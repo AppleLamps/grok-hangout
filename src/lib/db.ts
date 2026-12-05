@@ -71,6 +71,9 @@ const schema = [
     joins int not null default 1
   )`,
   "create index if not exists joined_names_last_at_idx on joined_names (last_at desc)",
+  "alter table messages add column if not exists reacted_at timestamptz",
+  "create index if not exists messages_reacted_at_idx on messages (reacted_at) where reacted_at is not null",
+  "create index if not exists messages_created_at_idx on messages (created_at desc)",
 ];
 
 export async function sql<T = Record<string, unknown>>(

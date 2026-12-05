@@ -33,9 +33,18 @@ export type AllTime = {
   since: string | null;
 };
 
+// A snapshot carries the latest page of posts and everyone here. After that a
+// screen asks for changes since its last answer: new posts, posts whose
+// reactions moved, deletions, and the people list only when it changed.
 export type FeedPayload = {
+  snapshot: boolean;
   messages: RoomMessage[];
-  online: OnlineUser[];
+  reacted: { id: number; reactions: Reaction[] }[];
+  // Missing when the list matches the `roster` the screen already holds.
+  online?: OnlineUser[];
+  roster: string;
+  // Everyone here; the list above stops at 200.
+  here: number;
   typing: string[];
   hasEarlier: boolean;
   // The server's clock, and ids of posts deleted in the last few minutes.
