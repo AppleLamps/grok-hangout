@@ -2,6 +2,9 @@ import { sql } from "@/lib/db";
 import type { OnlineUser, Reaction, RoomMessage } from "@/lib/types";
 
 const HISTORY_LIMIT = 80;
+// How long a deleted post's id stays in the feed. The client drops its earlier
+// pages if it has been out of touch for longer than this.
+export const DELETED_MINUTES = 10;
 
 type MessageRow = {
   id: unknown;
@@ -68,6 +71,7 @@ export async function pruneSessions() {
   );
   await sql("delete from revoked_sessions where revoked_at < now() - interval '8 days'");
   await sql("delete from rate_events where created_at < now() - interval '1 day'");
+  await sql("delete from deleted_messages where deleted_at < now() - interval '1 day'");
 }
 
 export async function pruneMessages() {
@@ -251,8 +255,23 @@ export async function readFeed(tokenHash: string, after: number, snapshot: boole
     [tokenHash],
   );
 
+  // The room's clock, and the posts deleted lately, so a screen that still
+  // holds one from an earlier page can drop it.
+  const room = await sql<{ now: unknown; gone: string | null }>(
+    `select now() as now, (
+       select string_agg(id::text, ',') from (
+         select id from deleted_messages
+         where deleted_at > now() - interval '${DELETED_MINUTES} minutes'
+         order by deleted_at desc
+         limit 200
+       ) lately
+     ) as gone`,
+  );
+
   return {
     messages,
+    now: asIso(room[0]?.now),
+    deleted: (room[0]?.gone ?? "").split(",").filter(Boolean).map(asId),
     online: online.map(
       (row): OnlineUser => ({
         username: row.username,
@@ -329,6 +348,9 @@ export async function deleteOwnMessage(tokenHash: string, id: number) {
     "delete from messages where id = $1 and token_hash = $2 returning id",
     [id, tokenHash],
   );
-  if (rows[0]) await sql("delete from reactions where message_id = $1", [id]);
+  if (rows[0]) {
+    await sql("delete from reactions where message_id = $1", [id]);
+    await sql("insert into deleted_messages (id) values ($1) on conflict do nothing", [id]);
+  }
   return Boolean(rows[0]);
 }

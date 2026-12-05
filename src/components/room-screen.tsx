@@ -46,6 +46,8 @@ import { REACTIONS, type FeedPayload, type OnlineUser, type Reaction, type RoomM
 const UNDO_MS = 4000;
 const TYPING_EVERY_MS = 3000;
 const REJOIN_MS = 2 * 60 * 1000;
+// Shorter than the time the server keeps announcing a deletion.
+const STALE_MS = 5 * 60 * 1000;
 
 // Someone walking in or leaving, as this browser saw it happen.
 type RoomEvent = {
@@ -123,6 +125,8 @@ export function RoomScreen({
   const pendingDeletes = useRef(new Map<number, number>());
   const roster = useRef<Map<string, string> | null>(null);
   const oldestId = useRef<number | null>(null);
+  const clockOffset = useRef(0);
+  const lastBeat = useRef<number | null>(null);
   const keepFromBottom = useRef<number | null>(null);
   const typingSent = useRef(0);
   const mutedTimer = useRef(0);
@@ -160,14 +164,13 @@ export function RoomScreen({
 
     // Compare who is here now with who was here a moment ago, and write the
     // difference into the log.
-    function noteRoster(people: OnlineUser[]) {
+    function noteRoster(people: OnlineUser[], at: string) {
       const next = new Map(
         people.filter((person) => !person.you).map((person) => [person.username.toLowerCase(), person.username]),
       );
       const before = roster.current;
       roster.current = next;
       if (!before) return;
-      const at = new Date().toISOString();
       const fresh: RoomEvent[] = [];
       const back = new Set<string>();
       for (const [key, name] of next) {
@@ -183,7 +186,7 @@ export function RoomScreen({
       setEvents((current) => {
         // A background tab can drop out for a moment and come back. Take the
         // "left" line away instead of logging a leave and a join each time.
-        const recent = Date.now() - REJOIN_MS;
+        const recent = Date.parse(at) - REJOIN_MS;
         const returned = new Set(
           current
             .filter(
@@ -220,9 +223,20 @@ export function RoomScreen({
             : data.online,
         );
         setTyping((current) => (current.join() === data.typing.join() ? current : data.typing));
-        noteRoster(data.online);
+        // Join and leave lines take the room's time, not this device's.
+        clockOffset.current = Date.parse(data.now) - Date.now();
+        noteRoster(data.online, data.now);
+        // Deletions are only announced for a few minutes. After a longer gap,
+        // earlier pages may hold posts that are gone, so let them go.
+        const beat = Date.now();
+        const stale = lastBeat.current !== null && beat - lastBeat.current > STALE_MS;
+        lastBeat.current = beat;
+        const gone = new Set(data.deleted);
         const windowStart = data.messages[0]?.id;
-        if (windowStart !== undefined && (oldestId.current === null || oldestId.current >= windowStart)) {
+        if (
+          windowStart !== undefined &&
+          (stale || oldestId.current === null || oldestId.current >= windowStart)
+        ) {
           setHasEarlier(data.hasEarlier);
         }
         setMessages((current) => {
@@ -235,13 +249,14 @@ export function RoomScreen({
           // Posts older than what the server sends now: ones that scrolled out
           // of its window, and earlier pages this person loaded.
           const earlier =
-            windowStart === undefined
+            windowStart === undefined || stale
               ? []
               : current.filter(
                   (message) =>
                     !message.pending &&
                     message.id > 0 &&
                     message.id < windowStart &&
+                    !gone.has(message.id) &&
                     !hiddenIds.current.has(message.id),
                 );
           const pending = current.filter(
@@ -506,7 +521,7 @@ export function RoomScreen({
       id: tempId,
       username,
       body: body.trim(),
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(Date.now() + clockOffset.current).toISOString(),
       mine: true,
       pending: true,
       replyTo: answering ? { id: answering.id, username: answering.username, body: answering.body } : null,
