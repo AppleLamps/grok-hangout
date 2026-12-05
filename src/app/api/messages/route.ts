@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { allow, clientKey, isResponse, isSameSiteWrite, json, readJson, requireSession } from "@/lib/http";
+import { allow, clientKey, isResponse, isSameSiteWrite, json, readJson, requireRoom } from "@/lib/http";
 import { insertMessage, pruneMessages, recentPostCount } from "@/lib/room";
 import { parseBody } from "@/lib/text";
 
@@ -8,7 +8,7 @@ export async function POST(request: Request) {
   if (!isSameSiteWrite(request)) {
     return json({ error: "That request came from somewhere else." }, 403);
   }
-  const session = await requireSession();
+  const session = await requireRoom();
   if (isResponse(session)) return session;
   if (!allow(`post:${clientKey(request)}`, 30, 60_000)) {
     return json({ error: "Slow down a little." }, 429);
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   const parsed = parseBody(text);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
-  const pace = await recentPostCount(session.tokenHash);
+  const pace = await recentPostCount(session.sessionId);
   if (pace.room >= 80) {
     return json({ error: "The room is moving too fast. Try again in a moment." }, 429);
   }
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     return json({ error: "Slow down a little." }, 429);
   }
 
-  const message = await insertMessage(session.tokenHash, session.username, parsed.value);
+  const message = await insertMessage(session.sessionId, session.username, parsed.value);
   await pruneMessages();
   return json({ message }, 201);
 }

@@ -67,41 +67,35 @@ export async function pruneMessages() {
   );
 }
 
-export async function renameSession(tokenHash: string, username: string) {
-  const rows = await sql<{ username: string }>(
-    `update sessions
-     set username = $1, last_seen = now()
-     where token_hash = $2
-       and not exists (
-         select 1 from sessions other
-         where lower(other.username) = lower($1)
-           and other.token_hash <> $2
-           and other.last_seen > now() - interval '35 seconds'
-       )
-     returning username`,
-    [username, tokenHash],
+export async function enterRoom(sessionId: string, username: string) {
+  await pruneSessions();
+  const updated = await sql<{ username: string }>(
+    "update sessions set last_seen = now() where token_hash = $1 returning username",
+    [sessionId],
   );
-  if (rows[0]) return "ok" as const;
-  const existing = await sql<{ token_hash: string }>(
-    "select token_hash from sessions where token_hash = $1",
-    [tokenHash],
-  );
-  return existing[0] ? ("taken" as const) : ("missing" as const);
-}
-
-export async function createSession(tokenHash: string, username: string) {
-  const rows = await sql<{ username: string }>(
+  if (updated[0]) return "ok" as const;
+  const inserted = await sql<{ username: string }>(
     `insert into sessions (token_hash, username)
      select $1, $2
      where not exists (
        select 1 from sessions
+       where token_hash = $1
+     )
+     and not exists (
+       select 1 from sessions
        where lower(username) = lower($2)
          and last_seen > now() - interval '35 seconds'
      )
+     on conflict (token_hash) do nothing
      returning username`,
-    [tokenHash, username],
+    [sessionId, username],
   );
-  return Boolean(rows[0]);
+  if (inserted[0]) return "ok" as const;
+  const mine = await sql<{ token_hash: string }>(
+    "select token_hash from sessions where token_hash = $1",
+    [sessionId],
+  );
+  return mine[0] ? ("ok" as const) : ("taken" as const);
 }
 
 export async function deleteSession(tokenHash: string) {

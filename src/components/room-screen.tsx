@@ -66,7 +66,7 @@ export function RoomScreen({
   onSignedOut,
 }: {
   username: string;
-  onSignedOut: () => void;
+  onSignedOut: (message?: string) => void;
 }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
@@ -99,8 +99,9 @@ export function RoomScreen({
       try {
         const response = await fetch("/api/feed?snapshot=1", { cache: "no-store" });
         if (stopped) return;
-        if (response.status === 401) {
-          onSignedOut();
+        if (response.status === 401 || response.status === 409) {
+          const data = (await response.json().catch(() => null)) as { error?: string } | null;
+          onSignedOut(response.status === 409 ? data?.error : undefined);
           return;
         }
         if (!response.ok) throw new Error("feed");
@@ -213,8 +214,9 @@ export function RoomScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ body }),
       });
-      if (response.status === 401) {
-        onSignedOut();
+      if (response.status === 401 || response.status === 409) {
+        const data = (await response.json().catch(() => null)) as { error?: string } | null;
+        onSignedOut(response.status === 409 ? data?.error : undefined);
         return;
       }
       if (!response.ok) {
@@ -245,7 +247,7 @@ export function RoomScreen({
     setMessages((current) => current.filter((message) => message.id !== id));
     try {
       const response = await fetch(`/api/messages/${id}`, { method: "DELETE" });
-      if (response.status === 401) {
+      if (response.status === 401 || response.status === 409) {
         onSignedOut();
         return;
       }

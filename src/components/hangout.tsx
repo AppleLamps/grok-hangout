@@ -22,8 +22,9 @@ export function Hangout() {
           setPhase("join");
           return;
         }
-        const data = (await response.json()) as { username?: string };
+        const data = (await response.json()) as { username?: string; error?: string };
         if (!data.username) {
+          if (data.error) setNotice(data.error);
           setPhase("join");
           return;
         }
@@ -41,8 +42,9 @@ export function Hangout() {
     };
   }, []);
 
-  const signedOut = useCallback(() => {
+  const signedOut = useCallback((message?: string) => {
     setUsername("");
+    if (message) setNotice(message);
     setPhase("join");
   }, []);
 

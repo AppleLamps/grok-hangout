@@ -1,10 +1,10 @@
 import { connection } from "next/server";
-import { isResponse, json, requireSession } from "@/lib/http";
+import { isResponse, json, requireRoom } from "@/lib/http";
 import { readFeed } from "@/lib/room";
 
 export async function GET(request: Request) {
   await connection();
-  const session = await requireSession();
+  const session = await requireRoom();
   if (isResponse(session)) return session;
 
   const url = new URL(request.url);
@@ -15,6 +15,6 @@ export async function GET(request: Request) {
       ? Number(afterParam)
       : 0;
 
-  const feed = await readFeed(session.tokenHash, after, snapshot);
+  const feed = await readFeed(session.sessionId, after, snapshot);
   return json(feed);
 }

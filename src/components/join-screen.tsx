@@ -48,8 +48,17 @@ export function JoinScreen({
         setError(await errorFrom(response));
         return;
       }
-      const data = (await response.json()) as { username?: string };
-      const username = data.username ?? name.trim().replace(/^@+/, "");
+      const named = (await response.json()) as { username?: string };
+      const room = await fetch("/api/feed?snapshot=1", { cache: "no-store" });
+      if (room.status === 409) {
+        setError(await errorFrom(room));
+        return;
+      }
+      if (!room.ok) {
+        setError("Couldn't enter the room. Try again.");
+        return;
+      }
+      const username = named.username ?? name.trim().replace(/^@+/, "");
       localStorage.setItem("hangout-name", username);
       onJoined(username);
     } catch {

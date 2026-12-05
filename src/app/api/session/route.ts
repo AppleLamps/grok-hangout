@@ -5,28 +5,22 @@ import {
   allow,
   clientKey,
   cookieOptions,
-  hashToken,
   isSameSiteWrite,
+  issueSession,
   json,
-  newToken,
+  readCaller,
   readJson,
-  readToken,
+  requireCaller,
 } from "@/lib/http";
-import { createSession, deleteSession, pruneSessions, renameSession } from "@/lib/room";
-import { sql } from "@/lib/db";
+import { deleteSession } from "@/lib/room";
 import { parseUsername } from "@/lib/text";
 
 export async function GET() {
   await connection();
   const jar = await cookies();
-  const token = readToken(jar.get(SESSION_COOKIE)?.value);
-  if (!token) return json({ username: null });
-  const tokenHash = hashToken(token);
-  const rows = await sql<{ username: string }>(
-    "update sessions set last_seen = now() where token_hash = $1 returning username",
-    [tokenHash],
-  );
-  return json({ username: rows[0]?.username ?? null });
+  const caller = readCaller(jar.get(SESSION_COOKIE)?.value);
+  if (!caller) return json({ username: null });
+  return json({ username: caller.username });
 }
 
 export async function POST(request: Request) {
@@ -47,22 +41,8 @@ export async function POST(request: Request) {
   const username = parseUsername(usernameField);
   if (!username.ok) return json({ error: username.error }, 400);
 
-  await pruneSessions();
-
   const jar = await cookies();
-  const existing = readToken(jar.get(SESSION_COOKIE)?.value);
-  if (existing) {
-    const result = await renameSession(hashToken(existing), username.value);
-    if (result === "ok") return json({ username: username.value });
-    if (result === "taken") {
-      return json({ error: "That name is already in the room." }, 409);
-    }
-  }
-
-  const token = newToken();
-  const created = await createSession(hashToken(token), username.value);
-  if (!created) return json({ error: "That name is already in the room." }, 409);
-  jar.set(SESSION_COOKIE, token, cookieOptions());
+  jar.set(SESSION_COOKIE, issueSession(username.value), cookieOptions());
   return json({ username: username.value });
 }
 
@@ -71,9 +51,9 @@ export async function DELETE(request: Request) {
   if (!isSameSiteWrite(request)) {
     return json({ error: "That request came from somewhere else." }, 403);
   }
+  const caller = await requireCaller();
+  if (!(caller instanceof Response)) await deleteSession(caller.sessionId);
   const jar = await cookies();
-  const token = readToken(jar.get(SESSION_COOKIE)?.value);
-  if (token) await deleteSession(hashToken(token));
   jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
   return json({ ok: true });
 }

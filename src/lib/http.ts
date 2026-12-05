@@ -1,6 +1,7 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { sql } from "@/lib/db";
+import { enterRoom } from "@/lib/room";
+import { parseUsername } from "@/lib/text";
 
 export const SESSION_COOKIE = "hangout_session";
 
@@ -13,17 +14,64 @@ export function json(data: unknown, status = 200) {
   });
 }
 
-export function newToken() {
-  return randomBytes(32).toString("hex");
+export type Caller = {
+  sessionId: string;
+  username: string;
+};
+
+const localKey = globalThis as unknown as { hangoutKey?: string };
+
+function signingKey() {
+  const dedicated = process.env.SESSION_SECRET?.trim();
+  if (dedicated) return dedicated;
+  // Hash the platform database URL into a key. The cookie gets the HMAC only.
+  const database = process.env.DATABASE_URL?.trim();
+  if (database) return createHash("sha256").update("hangout-session").update(database).digest();
+  localKey.hangoutKey ??= randomBytes(32).toString("hex");
+  return localKey.hangoutKey;
 }
 
-export function hashToken(token: string) {
-  return createHash("sha256").update(token).digest("hex");
+function sign(payload: string) {
+  return createHmac("sha256", signingKey()).update(payload).digest("base64url");
 }
 
-export function readToken(value: string | undefined) {
-  if (!value || !/^[a-f0-9]{64}$/.test(value)) return null;
-  return value;
+export function issueSession(username: string) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      id: randomBytes(16).toString("hex"),
+      u: username,
+      t: Date.now(),
+    }),
+  ).toString("base64url");
+  return `${payload}.${sign(payload)}`;
+}
+
+export function readCaller(value: string | undefined): Caller | null {
+  if (!value) return null;
+  const dot = value.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const payload = value.slice(0, dot);
+  const mac = value.slice(dot + 1);
+  const expected = sign(payload);
+  const left = Buffer.from(mac);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      id?: unknown;
+      u?: unknown;
+      t?: unknown;
+    };
+    const username = parseUsername(parsed.u);
+    if (!username.ok) return null;
+    if (typeof parsed.id !== "string" || !/^[a-f0-9]{32}$/.test(parsed.id)) return null;
+    if (typeof parsed.t !== "number" || !Number.isFinite(parsed.t)) return null;
+    const age = Date.now() - parsed.t;
+    if (age < -60_000 || age > 7 * 24 * 60 * 60 * 1000) return null;
+    return { sessionId: parsed.id, username: username.value };
+  } catch {
+    return null;
+  }
 }
 
 export function cookieOptions() {
@@ -72,20 +120,23 @@ export function allow(key: string, limit: number, windowMs: number) {
   return true;
 }
 
-export async function requireSession(): Promise<
-  { tokenHash: string; username: string } | Response
-> {
+export async function requireCaller(): Promise<Caller | Response> {
   const jar = await cookies();
-  const token = readToken(jar.get(SESSION_COOKIE)?.value);
-  if (!token) return json({ error: "Pick a name to join the room." }, 401);
-  const tokenHash = hashToken(token);
-  const rows = await sql<{ username: string }>(
-    "update sessions set last_seen = now() where token_hash = $1 returning username",
-    [tokenHash],
-  );
-  const username = rows[0]?.username;
-  if (!username) return json({ error: "Pick a name to join the room." }, 401);
-  return { tokenHash, username };
+  const caller = readCaller(jar.get(SESSION_COOKIE)?.value);
+  if (!caller) return json({ error: "Pick a name to join the room." }, 401);
+  return caller;
+}
+
+export async function requireRoom(): Promise<Caller | Response> {
+  const caller = await requireCaller();
+  if (caller instanceof Response) return caller;
+  const entry = await enterRoom(caller.sessionId, caller.username);
+  if (entry === "taken") {
+    const jar = await cookies();
+    jar.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+    return json({ error: "That name is already in the room.", code: "name_taken" }, 409);
+  }
+  return caller;
 }
 
 export function isResponse(value: unknown): value is Response {
